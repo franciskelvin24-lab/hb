@@ -7,7 +7,7 @@
   "use strict";
   var HB = window.HB, A = (HB.admin = HB.admin || { sections: {} });
   var esc = HB.escapeHtml, fmt = HB.formatNaira;
-  A.ORDER = ["overview", "orders", "products", "suppliers", "supplier-products", "supplier-applications", "sourcing", "deliveries", "quotes", "reports"];
+  A.ORDER = ["overview", "orders", "products", "brands", "suppliers", "supplier-products", "supplier-applications", "sourcing", "deliveries", "quotes", "reports"];
   A.ui = { orders: { q: "", status: "", sort: "date-desc" } };
   A.snap = null;
   A.byId = function (arr, id, key) { key = key || "id"; for (var i = 0; i < arr.length; i++) if (arr[i][key] === id) return arr[i]; return null; };
@@ -265,27 +265,220 @@
   /* ---------- products ---------- */
   A.sections.products = { label: "Product Catalogue", render: function (root, snap) {
     var rows = snap.products.map(function (p) {
-      var sid = snap.preferred[p.id], cost = sid ? A.cost(snap, sid, p.id) : null, cat = HB.getCategory(p.category);
-      return "<tr" + (p.active ? "" : ' class="row-muted"') + "><td>" + esc(p.emoji) + " <strong>" + esc(p.name) + '</strong><br><small class="muted">' + esc(p.unit) + " · " + esc(cat ? cat.name : "") + "</small></td><td>" + fmt(p.price) + "</td><td>" + HB.stockBadge(p.stock) + '</td><td class="admin-only">' + (sid ? esc(A.supplierName(snap, sid)) : '<span class="muted">None</span>') + '</td><td class="admin-only">' + (cost !== null ? fmt(cost) : "-") + '</td><td class="admin-only">' + (cost !== null ? Math.round((p.price - cost) / p.price * 100) + "%" : "-") + "</td><td>" + HB.badge(p.active ? "Active" : "Inactive") + '</td><td><button type="button" class="btn btn-ghost btn-sm" data-edit="' + p.id + '">Edit</button> <button type="button" class="btn btn-ghost btn-sm" data-toggle="' + p.id + '">' + (p.active ? "Deactivate" : "Activate") + "</button></td></tr>";
+      var sid = snap.preferred[p.id], cost = sid ? A.cost(snap, sid, p.id) : null, cat = HB.getCategory(p.category), sub = HB.getSubcategory(p.subcategory);
+      var placement = (cat ? cat.name : "") + (sub ? " · " + sub.name : ' · <strong class="text-danger">Needs subcategory review</strong>');
+      var family = p.parentProductId ? A.byId(snap.products, p.parentProductId) : p;
+      var identity = [p.brand, p.variantName, p.parentProductId ? (p.duplicateOf ? "Duplicate hidden from customers · " : "Variant of ") + (family ? (family.familyName || family.name) : "unknown product") : p.familyName].filter(Boolean).join(" · ");
+      var review = p.catalogueReview ? '<br><small class="text-danger">Review: ' + esc(p.catalogueReview) + "</small>" : "";
+      return "<tr" + (p.active ? "" : ' class="row-muted"') + "><td>" + esc(p.emoji) + " <strong>" + esc(p.name) + '</strong><br><small class="muted">' + esc(p.unit) + (identity ? " · " + esc(identity) : "") + " · " + placement + "</small>" + review + "</td><td>" + fmt(p.price) + "</td><td>" + HB.stockBadge(p.stock) + '</td><td class="admin-only">' + (sid ? esc(A.supplierName(snap, sid)) : '<span class="muted">None</span>') + '</td><td class="admin-only">' + (cost !== null ? fmt(cost) : "-") + '</td><td class="admin-only">' + (cost !== null ? Math.round((p.price - cost) / p.price * 100) + "%" : "-") + "</td><td>" + HB.badge(p.active ? "Active" : "Inactive") + '</td><td><button type="button" class="btn btn-ghost btn-sm" data-edit="' + p.id + '">Edit</button> <button type="button" class="btn btn-ghost btn-sm" data-toggle="' + p.id + '">' + (p.active ? "Deactivate" : "Activate") + "</button></td></tr>";
     }).join("");
     root.innerHTML = '<div class="dash-head"><h1>Product Catalogue</h1><button type="button" class="btn btn-primary" id="add-product">Add product</button></div><section class="form-card"><p class="note">Customers see only the selling price. Supplier and margin columns are admin-only. </p>' +
       A.table(["Product", "Selling price", "Availability", "Preferred supplier", "Cost", "Margin", "Status", ""], rows) + "</section>";
+    function subcategoryOptions(categoryId, selected, needsReview) {
+      return '<option value="" disabled' + (!selected && !needsReview ? " selected" : "") + '>Select a subcategory</option>' +
+        '<option value="__review__"' + (needsReview ? " selected" : "") + '>Needs admin review (not listed to customers)</option>' +
+        HB.getSubcategoriesForCategory(categoryId).map(function (sub) {
+          return '<option value="' + esc(sub.id) + '"' + (sub.id === selected ? " selected" : "") + ">" + esc(sub.name) + "</option>";
+        }).join("");
+    }
     function form(p) {
-      p = p || { name: "", category: "foodstuffs-dry-groceries", unit: "", price: "", stock: "in_stock", emoji: "", description: "", active: true };
+      p = p || { name: "", category: "foodstuffs-dry-groceries", subcategory: "", needsSubcategoryReview: false, unit: "", price: "", stock: "in_stock", emoji: "", description: "", active: true };
+      var validSubcategory = HB.getSubcategory(p.subcategory);
+      var selectedSubcategory = validSubcategory && validSubcategory.category === p.category ? validSubcategory.id : "";
+      var optionText = p.id ? HB.getProductOptions(p).map(function (option) { return [option.id, option.label, option.price].join(" | "); }).join("\n") : "";
+      function parentOptions(categoryId, subcategoryId, selected) {
+        return '<option value="">Standalone product</option>' + snap.products.filter(function (candidate) {
+          return !candidate.parentProductId && candidate.id !== p.id && candidate.category === categoryId && candidate.subcategory === subcategoryId;
+        }).map(function (candidate) {
+          var label = candidate.familyName || candidate.name;
+          return '<option value="' + esc(candidate.id) + '"' + (candidate.id === selected ? " selected" : "") + ">" + esc(label) + "</option>";
+        }).join("");
+      }
+      function brandOptions(rootId, selected) {
+        return '<option value="">No verified brand</option>' + snap.brands.filter(function (brand) {
+          var sameFamilySelection = brand.id === selected && rootId === (p.parentProductId || p.id || "");
+          return sameFamilySelection || (brand.active !== false && (brand.productIds || []).indexOf(rootId) > -1);
+        }).map(function (brand) {
+          return '<option value="' + esc(brand.id) + '"' + (brand.id === selected ? " selected" : "") + (brand.active === false ? " disabled" : "") + ">" + esc(brand.name + (brand.active === false ? " (inactive)" : "")) + "</option>";
+        }).join("") + '<option value="__new__"' + (selected === "__new__" ? " selected" : "") + '>Add a new verified brand…</option>';
+      }
+      var knownBrand = snap.brands.filter(function (brand) {
+        return brand.id === p.brandId || brand.name.toLowerCase() === String(p.brand || "").toLowerCase();
+      })[0];
+      var brandSelection = knownBrand ? knownBrand.id : (p.brand ? "__new__" : "");
       HB.modal({ title: p.id ? "Edit product" : "Add product", body: '<div class="field"><label for="pf-name">Name</label><input id="pf-name" value="' + esc(p.name) + '"></div><div class="field"><label for="pf-cat">Category</label><select id="pf-cat">' + window.HB_CATEGORIES.map(function (c) { return '<option value="' + c.id + '"' + (c.id === p.category ? " selected" : "") + ">" + esc(c.name) + "</option>"; }).join("") + '</select></div>' +
+        '<div class="field"><label for="pf-subcategory">Subcategory</label><select id="pf-subcategory">' + subcategoryOptions(p.category, selectedSubcategory, !!p.needsSubcategoryReview) + '</select></div>' +
+        '<div class="field"><label for="pf-parent">Product family</label><select id="pf-parent">' + parentOptions(p.category, selectedSubcategory, p.parentProductId || "") + '</select><p class="note">Variants must use the same category and subcategory as their parent. Leave standalone unless the products are known to be the same item family.</p><label class="check-row"><input type="checkbox" id="pf-duplicate"' + (p.duplicateOf ? " checked" : "") + (!p.parentProductId ? " disabled" : "") + '> Hide this confirmed duplicate from customer listings (keeps its ID and supplier links)</label></div>' +
+        '<div class="field"><label for="pf-family-name">Family name (parent products only)</label><input id="pf-family-name" maxlength="100" value="' + esc(p.familyName || "") + '" placeholder="' + esc(p.name || "Product family") + '"></div>' +
+        '<div class="field"><label for="pf-brand">Brand (verified brands only)</label><select id="pf-brand">' + brandOptions(p.parentProductId || p.id || "", brandSelection) + '</select><p class="note">Brands are associated with product families in Brand Management. Adding a new verified name here also associates it with this product family.</p><input id="pf-new-brand" maxlength="80" value="' + esc(brandSelection === "__new__" ? p.brand : "") + '" placeholder="Enter verified brand name"' + (brandSelection === "__new__" ? "" : " hidden") + '></div><div class="field"><label for="pf-variant">Variant name (optional)</label><input id="pf-variant" maxlength="100" value="' + esc(p.variantName || "") + '" placeholder="e.g. Long grain"></div>' +
+        '<div class="field"><label for="pf-image">Product image</label><input id="pf-image" type="file" accept="image/jpeg,image/png,image/gif,image/webp"><p class="note">Upload JPG, PNG, GIF or WebP up to 1 MB. The current image is kept unless you choose a replacement.</p></div>' +
         '<div class="field"><label for="pf-unit">Unit (e.g. 25kg bag, carton, pack)</label><input id="pf-unit" value="' + esc(p.unit) + '"></div><div class="field"><label for="pf-price">Selling price (₦)</label><input id="pf-price" type="number" min="1" value="' + esc(p.price) + '"></div>' +
+        '<div class="field"><label for="pf-options">Package options (one per line: id | label | selling price)</label><textarea id="pf-options" rows="5">' + esc(optionText) + '</textarea><p class="note">Use the same option IDs when editing labels or prices so saved selections remain linked. Supplier costs stay internal and remain attached to this product variant.</p></div>' +
         '<div class="field"><label for="pf-stock">Availability</label><select id="pf-stock">' + Object.keys(HB.STOCK).map(function (k) { return '<option value="' + k + '"' + (k === p.stock ? " selected" : "") + ">" + HB.STOCK[k][0] + "</option>"; }).join("") + '</select></div>' +
         '<div class="field"><label for="pf-emoji">Placeholder emoji (optional)</label><input id="pf-emoji" maxlength="4" value="' + esc(p.emoji) + '"></div><div class="field"><label for="pf-desc">Description</label><textarea id="pf-desc" rows="2">' + esc(p.description) + '</textarea></div><label class="check-row"><input type="checkbox" id="pf-active"' + (p.active ? " checked" : "") + "> Active (visible to customers)</label>",
         actions: [{ label: "Cancel", cls: "btn-outline" }, { label: "Save product", cls: "btn-primary", onClick: function (c) {
           var g = function (id) { return c.el.querySelector(id); };
-          return A.act(HB.api.saveProduct({ id: p.id, name: g("#pf-name").value, category: g("#pf-cat").value, unit: g("#pf-unit").value, price: g("#pf-price").value, stock: g("#pf-stock").value, emoji: g("#pf-emoji").value, description: g("#pf-desc").value, active: g("#pf-active").checked }), "Product saved.").then(function (r) { return r ? undefined : false; });
+          var selected = g("#pf-subcategory").value;
+          var file = g("#pf-image").files[0];
+          var options = [];
+          var invalidOptions = false;
+          g("#pf-options").value.split(/\r?\n/).forEach(function (line) {
+            if (!line.trim()) return;
+            var parts = line.split("|").map(function (part) { return part.trim(); });
+            if (parts.length !== 3 || !parts[0] || !parts[1] || !(Number(parts[2]) > 0)) { invalidOptions = true; return; }
+            options.push({ id: parts[0], label: parts[1], unit: parts[1], price: Number(parts[2]) });
+          });
+          if (invalidOptions) {
+            HB.toast("Enter each package option as a unique ID, label and price greater than zero.", "error");
+            return false;
+          }
+          if (!options.length) options.push({ id: "default", label: g("#pf-unit").value.trim(), unit: g("#pf-unit").value.trim(), price: Number(g("#pf-price").value) });
+          if (file && (["image/jpeg", "image/png", "image/gif", "image/webp"].indexOf(file.type) < 0 || file.size > 1048576)) {
+            HB.toast("Choose a JPG, PNG, GIF or WebP image no larger than 1 MB.", "error");
+            return false;
+          }
+          var selectedBrand = g("#pf-brand").value;
+          if (selectedBrand === "__new__" && !g("#pf-new-brand").value.trim()) {
+            HB.toast("Enter the verified brand name, or choose no verified brand.", "error");
+            return false;
+          }
+          var payload = { id: p.id, name: g("#pf-name").value, category: g("#pf-cat").value, subcategory: selected === "__review__" ? "" : selected, needsSubcategoryReview: selected === "__review__", parentProductId: g("#pf-parent").value, duplicateOf: g("#pf-duplicate").checked ? g("#pf-parent").value : "", familyName: g("#pf-family-name").value, brandId: selectedBrand && selectedBrand !== "__new__" ? selectedBrand : "", newBrand: selectedBrand === "__new__" ? g("#pf-new-brand").value : "", variantName: g("#pf-variant").value, catalogueReview: p.catalogueReview || "", options: options, image: p.image, unit: g("#pf-unit").value, price: g("#pf-price").value, stock: g("#pf-stock").value, emoji: g("#pf-emoji").value, description: g("#pf-desc").value, active: g("#pf-active").checked };
+          function save(image) {
+            payload.image = image || payload.image;
+            return A.act(HB.api.saveProduct(payload), "Product saved.").then(function (r) { return r ? undefined : false; });
+          }
+          if (!file) return save(payload.image);
+          return new Promise(function (resolve) {
+            var reader = new FileReader();
+            reader.onload = function () {
+              if (typeof reader.result !== "string" || !/^data:image\/(?:jpeg|png|gif|webp);base64,/i.test(reader.result)) {
+                HB.toast("The selected image could not be read. Choose another image.", "error");
+                resolve(false);
+                return;
+              }
+              save(reader.result).then(resolve);
+            };
+            reader.onerror = function () { HB.toast("The selected image could not be read. Choose another image.", "error"); resolve(false); };
+            reader.readAsDataURL(file);
+          });
         } }] });
+      var dlg = document.querySelector(".modal");
+      dlg.querySelector("#pf-cat").addEventListener("change", function () {
+        dlg.querySelector("#pf-subcategory").innerHTML = subcategoryOptions(this.value, "", false);
+        dlg.querySelector("#pf-parent").innerHTML = parentOptions(this.value, "", "");
+        dlg.querySelector("#pf-brand").innerHTML = brandOptions(p.id || "", p.brandId || "");
+        dlg.querySelector("#pf-duplicate").checked = false;
+        dlg.querySelector("#pf-duplicate").disabled = true;
+      });
+      dlg.querySelector("#pf-subcategory").addEventListener("change", function () {
+        dlg.querySelector("#pf-parent").innerHTML = parentOptions(dlg.querySelector("#pf-cat").value, this.value, "");
+        dlg.querySelector("#pf-brand").innerHTML = brandOptions(p.id || "", p.brandId || "");
+        dlg.querySelector("#pf-duplicate").checked = false;
+        dlg.querySelector("#pf-duplicate").disabled = true;
+      });
+      dlg.querySelector("#pf-parent").addEventListener("change", function () {
+        var duplicate = dlg.querySelector("#pf-duplicate");
+        var rootId = this.value || p.id || "";
+        var selectedBrand = dlg.querySelector("#pf-brand").value;
+        dlg.querySelector("#pf-brand").innerHTML = brandOptions(rootId, selectedBrand);
+        if (dlg.querySelector('#pf-brand option[value="' + esc(selectedBrand) + '"]')) dlg.querySelector("#pf-brand").value = selectedBrand;
+        dlg.querySelector("#pf-new-brand").hidden = dlg.querySelector("#pf-brand").value !== "__new__";
+        duplicate.disabled = !this.value;
+        if (duplicate.disabled) duplicate.checked = false;
+      });
+      dlg.querySelector("#pf-brand").addEventListener("change", function () {
+        dlg.querySelector("#pf-new-brand").hidden = this.value !== "__new__";
+      });
     }
     root.querySelector("#add-product").addEventListener("click", function () { form(); });
     root.addEventListener("click", function (e) {
       var ed = e.target.closest("[data-edit]"), tg = e.target.closest("[data-toggle]");
       if (ed) form(A.byId(snap.products, ed.dataset.edit));
       if (tg) { var p = A.byId(snap.products, tg.dataset.toggle); HB.confirm((p.active ? "Deactivate " : "Activate ") + esc(p.name) + "? " + (p.active ? "Customers will no longer see it." : "Customers will see it again."), { confirmLabel: p.active ? "Deactivate" : "Activate", danger: p.active }).then(function (ok) { if (ok) { p.active = !p.active; A.act(HB.api.saveProduct(p), "Product updated."); } }); }
+    });
+  } };
+
+  /* ---------- brand catalogue ---------- */
+  A.sections.brands = { label: "Brand Management", render: function (root, snap) {
+    var brandRows = (snap.brands || []).map(function (brand) {
+      var parents = (brand.productIds || []).map(function (id) {
+        var product = A.byId(snap.products, id);
+        return product ? (product.familyName || product.name) : id;
+      });
+      var image = brand.image ? '<img class="brand-admin-thumb" src="' + esc(brand.image) + '" alt="" loading="lazy">' : '<span class="brand-admin-thumb brand-admin-placeholder" aria-hidden="true">' + esc(brand.name.slice(0, 1).toUpperCase()) + "</span>";
+      return "<tr" + (brand.active === false ? ' class="row-muted"' : "") + "><td>" + image + " <strong>" + esc(brand.name) + "</strong><br><small class=\"muted\">" + (parents.length ? esc(parents.join(", ")) : "No parent products") + "</small></td>" +
+        "<td>" + HB.badge(brand.active === false ? "Inactive" : "Active") + "</td><td><button type=\"button\" class=\"btn btn-ghost btn-sm\" data-brand-edit=\"" + esc(brand.id) + '">Edit</button> <button type="button" class="btn btn-ghost btn-sm" data-brand-toggle="' + esc(brand.id) + '">' + (brand.active === false ? "Reactivate" : "Deactivate") + "</button></td></tr>";
+    }).join("");
+    root.innerHTML = '<div class="dash-head"><h1>Brand Management</h1><button type="button" class="btn btn-primary" id="add-brand">Add brand</button></div>' +
+      '<div class="alert alert-info">Brand records, product associations and uploaded images are stored in this browser session only. The Admin area has no sign-in or shared backend yet.</div>' +
+      '<section class="form-card"><p class="note">Associate each verified brand with one or more parent product families. Product variants and their package options, HomeBasket prices and availability remain in the central Product Catalogue.</p>' +
+      A.table(["Brand and associated product families", "Status", ""], brandRows, "No brands have been registered. Add verified brand data here; no brands are prefilled from unverified catalogue assumptions.") + "</section>";
+    function parentProducts() {
+      return snap.products.filter(function (product) {
+        var sub = HB.getSubcategory(product.subcategory);
+        return !product.parentProductId && !product.duplicateOf && !!HB.getCategory(product.category) && !!sub && sub.category === product.category;
+      }).sort(function (a, b) { return (a.familyName || a.name).localeCompare(b.familyName || b.name); });
+    }
+    function form(brand) {
+      var roots = parentProducts();
+      var productChoices = roots.map(function (product) {
+        var cat = HB.getCategory(product.category), sub = HB.getSubcategory(product.subcategory);
+        return '<label class="check-row"><input type="checkbox" data-brand-product value="' + esc(product.id) + '"' + ((brand && (brand.productIds || []).indexOf(product.id) > -1) ? " checked" : "") + '> <span>' + esc(product.familyName || product.name) + ' <small class="muted">· ' + esc(cat.name + " / " + sub.name) + "</small></span></label>";
+      }).join("");
+      var imageMarkup = brand && brand.image ? '<p class="note">An image is currently assigned to this brand.</p><label class="check-row"><input type="checkbox" id="bf-remove-image"> Remove current image</label>' : "";
+      var ctl = HB.modal({ title: brand ? "Edit brand" : "Add brand", body:
+        '<div class="field"><label for="bf-name">Brand name</label><input id="bf-name" maxlength="80" value="' + esc(brand ? brand.name : "") + '" autocomplete="off"></div>' +
+        '<fieldset class="field"><legend>Parent product families</legend><p class="note">Choose the existing parent products this brand belongs to. Product variants must use one of these families.</p>' + (productChoices || '<p class="muted">No products with verified category and subcategory placement are available.</p>') + "</fieldset>" +
+        '<div class="field"><label for="bf-image">Brand image</label><input id="bf-image" type="file" accept="image/jpeg,image/png,image/gif,image/webp"><p class="note">Optional JPG, PNG, GIF or WebP image up to 1 MB. Existing image is kept unless replaced or removed.</p>' + imageMarkup + "</div>" +
+        '<label class="check-row"><input type="checkbox" id="bf-active"' + (!brand || brand.active !== false ? " checked" : "") + "> Active (visible to customers when assigned products are active)</label>",
+        actions: [{ label: "Cancel", cls: "btn-outline" }, { label: "Save brand", cls: "btn-primary", onClick: function (c) {
+          var get = function (selector) { return c.el.querySelector(selector); };
+          var name = get("#bf-name").value.trim();
+          var productIds = Array.prototype.slice.call(c.el.querySelectorAll("[data-brand-product]:checked")).map(function (input) { return input.value; });
+          var file = get("#bf-image").files[0];
+          if (!name) { HB.toast("Enter a verified brand name.", "error"); return false; }
+          if (!productIds.length) { HB.toast("Associate the brand with at least one parent product.", "error"); return false; }
+          if (file && (["image/jpeg", "image/png", "image/gif", "image/webp"].indexOf(file.type) < 0 || file.size > 1048576)) {
+            HB.toast("Choose a JPG, PNG, GIF or WebP image no larger than 1 MB.", "error");
+            return false;
+          }
+          var payload = { id: brand && brand.id, name: name, productIds: productIds, active: get("#bf-active").checked,
+            image: get("#bf-remove-image") && get("#bf-remove-image").checked ? "" : (brand ? brand.image : "") };
+          function save(image) {
+            payload.image = image;
+            return A.act(HB.api.saveBrand(payload), "Brand saved.").then(function (result) { return result ? undefined : false; });
+          }
+          if (!file) return save(payload.image);
+          return new Promise(function (resolve) {
+            var reader = new FileReader();
+            reader.onload = function () {
+              if (typeof reader.result !== "string" || !/^data:image\/(?:jpeg|png|gif|webp);base64,/i.test(reader.result)) {
+                HB.toast("The selected image could not be read. Choose another image.", "error");
+                resolve(false);
+                return;
+              }
+              save(reader.result).then(resolve);
+            };
+            reader.onerror = function () { HB.toast("The selected image could not be read. Choose another image.", "error"); resolve(false); };
+            reader.readAsDataURL(file);
+          });
+        } }] });
+      ctl.el.querySelector("#bf-name").focus();
+    }
+    root.querySelector("#add-brand").addEventListener("click", function () { form(null); });
+    root.addEventListener("click", function (event) {
+      var edit = event.target.closest("[data-brand-edit]"), toggle = event.target.closest("[data-brand-toggle]");
+      if (edit) form(A.byId(snap.brands, edit.dataset.brandEdit));
+      if (toggle) {
+        var brand = A.byId(snap.brands, toggle.dataset.brandToggle);
+        if (!brand) return;
+        var active = brand.active === false;
+        HB.confirm((active ? "Reactivate " : "Deactivate ") + esc(brand.name) + "?" + (active ? " Its active products will appear to customers again." : " Its products will be hidden from customer listings."), {
+          confirmLabel: active ? "Reactivate" : "Deactivate", danger: !active
+        }).then(function (ok) {
+          if (ok) A.act(HB.api.saveBrand({ id: brand.id, name: brand.name, image: brand.image, active: active, productIds: brand.productIds }), "Brand status updated.");
+        });
+      }
     });
   } };
 

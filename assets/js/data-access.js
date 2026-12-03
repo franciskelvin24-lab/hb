@@ -135,8 +135,8 @@
 
   /* ==========================================================================
      SAVED BASKETS ("Restock My Basket")
-     Stores only: owner id, basket name, product IDs and quantities. Never prices.
-     { id, ownerId, name, createdAt, updatedAt, items:[{ id, qty }] }
+     Stores only: owner id, basket name, product/brand/option IDs and quantities. Never prices.
+     { id, ownerId, name, createdAt, updatedAt, items:[{ id, brandId, optionId, qty }] }
      ownerId is a customer id, or "guest" when nobody is signed in.
      ========================================================================== */
   var BASKETS_KEY = CFG.SAVED_BASKETS_KEY || "homebasket_saved_baskets_v1";
@@ -145,9 +145,15 @@
   function cleanItems(raw) {
     var idx = {}, out = [];
     (Array.isArray(raw) ? raw : []).slice(0, 200).forEach(function (i) {
-      if (!i || typeof i.id !== "string" || !i.id) return;
+      var productId = i && (typeof i.productId === "string" ? i.productId : i.id);
+      if (!i || typeof productId !== "string" || !productId) return;
       var q = Math.floor(Number(i.qty)); if (!isFinite(q) || q < 1) return; q = Math.min(q, MAXQ);
-      if (idx[i.id] !== undefined) out[idx[i.id]].qty = Math.min(MAXQ, out[idx[i.id]].qty + q); else { idx[i.id] = out.length; out.push({ id: i.id, qty: q }); }
+      var product = HB.getProduct(productId), option = product && HB.getProductOption(product, i.optionId || null);
+      if (!product || !HB.isProductActive(product) || !option) return;
+      if (i.brandId !== undefined && String(i.brandId || "") !== String(product.brandId || "")) return;
+      var key = HB.makeCartItemKey(productId, option.id);
+      if (idx[key] !== undefined) out[idx[key]].qty = Math.min(MAXQ, out[idx[key]].qty + q);
+      else { idx[key] = out.length; out.push({ id: productId, productId: productId, brandId: product.brandId || "", optionId: option.id, key: key, qty: q }); }
     });
     return out;
   }
@@ -201,14 +207,14 @@
       return saveAll(s.all) ? { ok: true } : { ok: false, error: STORAGE_BLOCKED };
     }),
     remove: P(function (id) { var o = owner(), s = loadAll(); return saveAll(s.all.filter(function (b) { return !(b.id === id && b.ownerId === o); })); }),
-    setQty: P(function (id, productId, qty) {
+    setQty: P(function (id, itemKey, qty) {
       var s = loadAll(), b = mine(s.all).filter(function (x) { return x.id === id; })[0]; if (!b) return false;
       var q = Math.floor(Number(qty)); if (!isFinite(q) || q < 1) q = 1; q = Math.min(q, MAXQ);
-      b.items.forEach(function (i) { if (i.id === productId) i.qty = q; }); b.updatedAt = nowIso(); return saveAll(s.all);
+      b.items.forEach(function (i) { if (i.key === itemKey || i.id === itemKey || i.productId === itemKey) i.qty = q; }); b.updatedAt = nowIso(); return saveAll(s.all);
     }),
-    removeItem: P(function (id, productId) {
+    removeItem: P(function (id, itemKey) {
       var s = loadAll(), b = mine(s.all).filter(function (x) { return x.id === id; })[0]; if (!b) return false;
-      b.items = b.items.filter(function (i) { return i.id !== productId; }); b.updatedAt = nowIso(); return saveAll(s.all);
+      b.items = b.items.filter(function (i) { return i.key !== itemKey && i.id !== itemKey && i.productId !== itemKey; }); b.updatedAt = nowIso(); return saveAll(s.all);
     })
   };
 

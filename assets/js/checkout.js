@@ -4,7 +4,7 @@
   var HB = window.HB;
 
   HB.buildOrderMessage = function (o) {
-    var items = o.lines.map(function (l, i) { return (i + 1) + ". " + l.name + " (" + l.unit + ") — " + l.qty + " × " + HB.formatNaira(l.unitPrice) + " = " + HB.formatNaira(l.qty * l.unitPrice); }).join("\n");
+    var items = o.lines.map(function (l, i) { return (i + 1) + ". " + l.name + " (" + [l.brand, l.variantName, l.unit].filter(Boolean).join(" · ") + ") — " + l.qty + " × " + HB.formatNaira(l.unitPrice) + " = " + HB.formatNaira(l.qty * l.unitPrice); }).join("\n");
     return ["HOME BASKET — ORDER REQUEST", "Order reference: " + o.ref, "",
       "Customer: " + o.customer.name, "Phone: " + o.customer.phone, "Delivery area: " + o.customer.area, "Delivery address: " + o.customer.address,
       "Delivery instructions: " + (o.customer.instructions || "None"),
@@ -34,7 +34,8 @@
       var lines = HB.Cart.lines(), sub = HB.Cart.subtotal(), z = selectedZone();
       document.getElementById("summary-items").innerHTML = lines.map(function (l) {
         var optionLabel = (l.option && l.option.label) ? l.option.label : l.product.unit;
-        return "<li><span>" + l.qty + " × " + HB.escapeHtml(l.product.name) + '<small class="muted"> ' + HB.escapeHtml(optionLabel) + "</small></span><strong>" + HB.formatNaira(l.total) + "</strong></li>";
+        var product = l.product, label = [product.brand, product.variantName, optionLabel].filter(Boolean).join(" · ");
+        return "<li><span>" + l.qty + " × " + HB.escapeHtml(product.name) + '<small class="muted"> ' + HB.escapeHtml(label) + "</small></span><strong>" + HB.formatNaira(l.total) + "</strong></li>";
       }).join("");
       document.getElementById("sum-sub").textContent = HB.formatNaira(sub);
       var fee = z ? HB.deliveryFeeFor(z) : null;
@@ -78,7 +79,7 @@
         lines: HB.Cart.items().map(function (i) {
           var p = HB.getProduct(i.productId || i.id); if (!p) return null;
           var option = HB.getProductOption(p, i.optionId || null);
-          return { productId: p.id, optionId: option ? option.id : null, qty: i.qty, unit: option ? option.label : p.unit, unitPrice: option ? option.price : p.price };
+          return { productId: p.id, brandId: i.brandId || p.brandId || "", optionId: option ? option.id : null, qty: i.qty, unit: option ? option.label : p.unit, unitPrice: option ? option.price : p.price };
         }).filter(Boolean)
       }).then(function (order) {
         HB.Cart.clear();
@@ -91,7 +92,7 @@
     function showDone(order) {
       root.hidden = true; done.hidden = false;
       document.getElementById("done-ref").textContent = order.ref;
-      document.getElementById("done-summary").innerHTML = "<li>" + order.lines.map(function (l) { return l.qty + " × " + HB.escapeHtml(l.name) + " (" + HB.escapeHtml(l.unit) + ")"; }).join("</li><li>") + "</li>";
+      document.getElementById("done-summary").innerHTML = "<li>" + order.lines.map(function (l) { return l.qty + " × " + HB.escapeHtml(l.name) + " (" + HB.escapeHtml([l.brand, l.variantName, l.unit].filter(Boolean).join(" · ")) + ")"; }).join("</li><li>") + "</li>";
       document.getElementById("done-total").textContent = HB.formatNaira(order.totalEst) + (order.deliveryFeeEst === null ? " + delivery (to be confirmed)" : "");
       document.getElementById("track-link").href = HB.link("track-order") + "?ref=" + encodeURIComponent(order.ref) + "&token=" + encodeURIComponent(order.accessToken || "");
       document.getElementById("done-wa").addEventListener("click", function () { HB.openWhatsApp(HB.buildOrderMessage(order)); });

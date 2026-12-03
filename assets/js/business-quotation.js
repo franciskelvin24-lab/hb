@@ -19,7 +19,8 @@
     var q = record.quotation;
     var rows = q.lines.map(function (line) {
       return "<tr><td>" + esc(line.name) + '<br><small class="muted">' + esc(line.measurement || line.unit) +
-        (line.brand ? " · " + esc(line.brand) : "") + (line.packaging ? " · " + esc(line.packaging) : "") +
+        (line.brand ? " · " + esc(line.brand) : "") + (line.variantName ? " · " + esc(line.variantName) : "") +
+        (line.preferredBrand ? " · preferred: " + esc(line.preferredBrand) : "") + (line.packaging ? " · " + esc(line.packaging) : "") +
         (line.note ? "<br>" + esc(line.note) : "") + "</small></td><td>" + line.qty + "</td><td>" +
         HB.formatNaira(line.unitPrice) + "</td><td>" + HB.formatNaira(line.qty * line.unitPrice) + "</td></tr>";
     }).join("");

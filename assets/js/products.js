@@ -5,12 +5,12 @@
    stock: "in_stock" | "low_stock" | "out_of_stock"
    ========================================================================== */
 window.HB_CATEGORIES = [
-  { id: "foodstuffs-dry-groceries", name: "Foodstuffs & Dry Groceries", emoji: "🥫", color: "#F6EFD8", blurb: "Rice, beans, garri and dry groceries" },
-  { id: "household-cleaning", name: "Household & Cleaning Essentials", emoji: "🧼", color: "#E4F3E8", blurb: "House care, bathroom care and cleaning" },
-  { id: "packaging-disposables", name: "Packaging & Disposable Supplies", emoji: "📦", color: "#F1EAF7", blurb: "Takeaway packs, wraps and disposables" },
-  { id: "beverages-packaged-foods", name: "Beverages & Packaged Foods", emoji: "🥤", color: "#E2EEFB", blurb: "Drinks, snacks and packaged essentials" },
-  { id: "office-stationery", name: "Office & Stationery Supplies", emoji: "📚", color: "#EAF0F7", blurb: "Paper, pens, files and accessories" },
-  { id: "hotel-restaurant-hospitality", name: "Hotel, Restaurant & Hospitality Supplies", emoji: "🏨", color: "#F8E9DE", blurb: "Guestroom, kitchen and hospitality essentials" }
+  { id: "foodstuffs-dry-groceries", name: "Foodstuffs & Dry Groceries", emoji: "🥫", color: "#F6EFD8", blurb: "Rice, beans, garri and dry groceries", image: "assets/images/categories/foodstuffs.jpg" },
+  { id: "household-cleaning", name: "Household & Cleaning Essentials", emoji: "🧼", color: "#E4F3E8", blurb: "House care, bathroom care and cleaning", image: "assets/images/categories/household.jpg" },
+  { id: "packaging-disposables", name: "Packaging & Disposable Supplies", emoji: "📦", color: "#F1EAF7", blurb: "Takeaway packs, wraps and disposables", image: "assets/images/categories/packaging.jpg" },
+  { id: "beverages-packaged-foods", name: "Beverages & Packaged Foods", emoji: "🥤", color: "#E2EEFB", blurb: "Drinks, snacks and packaged essentials", image: "assets/images/categories/beverages.jpg" },
+  { id: "office-stationery", name: "Office & Stationery Supplies", emoji: "📚", color: "#EAF0F7", blurb: "Paper, pens, files and accessories", image: "assets/images/categories/office.jpg" },
+  { id: "hotel-restaurant-hospitality", name: "Hotel, Restaurant & Hospitality Supplies", emoji: "🏨", color: "#F8E9DE", blurb: "Guestroom, kitchen and hospitality essentials", image: "assets/images/categories/hospitality.jpg" }
 ];
 
 window.HB_SUBCATEGORIES = [
@@ -159,7 +159,11 @@ window.HB_SUBCATEGORY_RULES = {
 
 window.HB.productSubcategory = function (product) {
   if (!product) return null;
-  if (product.subcategory) return product.subcategory;
+  var selected = window.HB.getSubcategory(product.subcategory);
+  return selected && selected.category === product.category ? selected.id : null;
+};
+
+function inferBuiltInSubcategory(product) {
   var category = product.category || "";
   var name = String(product.name || "").toLowerCase();
   var rules = window.HB_SUBCATEGORY_RULES[category] || {};
@@ -172,18 +176,21 @@ window.HB.productSubcategory = function (product) {
     }
   }
   return null;
-};
+}
 
 window.HB.getProductsForSubcategory = function (categoryId, subcategoryId) {
   var list = window.HB_PRODUCTS || [];
   return list.filter(function (product) {
-    return product.category === categoryId && window.HB.productSubcategory(product) === subcategoryId;
+    return product.category === categoryId && product.subcategory === subcategoryId;
   });
 };
 window.HB.subcategoryCoverImage = function (categoryId, subcategoryId) {
   var sub = window.HB.getSubcategory(subcategoryId);
   if (sub && sub.coverImage && String(sub.coverImage).trim()) return sub.coverImage;
-  var products = window.HB.getProductsForSubcategory(categoryId, subcategoryId).filter(function (product) { return product && product.image; });
+  var active = window.HB.activeProducts ? window.HB.activeProducts() : (window.HB_PRODUCTS || []);
+  var products = active.filter(function (product) {
+    return product && product.category === categoryId && product.subcategory === subcategoryId && product.image;
+  });
   if (products.length) return products[0].image;
   return "assets/images/hero-photo.jpg";
 };
@@ -195,8 +202,8 @@ window.HB_PRODUCTS = [
   { id: "seasoning", name: "Seasoning Cubes", category: "foodstuffs-dry-groceries", unit: "Carton", price: 9500, emoji: "🧂", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Carton of seasoning cubes for cooking." },
   { id: "noodles-40", name: "Instant Noodles", category: "foodstuffs-dry-groceries", unit: "Carton of 40", price: 9000, emoji: "🍜", stock: "low_stock", image: "assets/images/hero-photo.jpg", description: "Quick-cook noodles in a carton." },
   { id: "tomato-50", name: "Tomato Paste", category: "foodstuffs-dry-groceries", unit: "Carton of 50 sachets", price: 10500, emoji: "🍅", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Sachet tomato paste for stews." },
-  { id: "rice-25kg", name: "Parboiled Rice", category: "foodstuffs-dry-groceries", unit: "25kg bag", price: 48000, emoji: "🍚", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Long-grain parboiled rice, bag.", options: [{ id: "1kg", label: "1kg", price: 1900 }, { id: "5kg", label: "5kg", price: 9500 }, { id: "10kg", label: "10kg", price: 19500 }, { id: "25kg", label: "25kg", price: 48000 }, { id: "50kg", label: "50kg", price: 95000 }] },
-  { id: "rice-10kg", name: "Parboiled Rice", category: "foodstuffs-dry-groceries", unit: "10kg bag", price: 20500, emoji: "🍚", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Long-grain parboiled rice, smaller bag.", options: [{ id: "1kg", label: "1kg", price: 1900 }, { id: "5kg", label: "5kg", price: 9500 }, { id: "10kg", label: "10kg", price: 20500 }, { id: "25kg", label: "25kg", price: 48000 }, { id: "50kg", label: "50kg", price: 95000 }] },
+  { id: "rice-25kg", name: "Parboiled Rice", category: "foodstuffs-dry-groceries", unit: "25kg bag", price: 48000, emoji: "🍚", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Long-grain parboiled rice, bag.", catalogueReview: "Same product name and overlapping package sizes as other parboiled rice records, but package prices differ; confirm whether these are separate brands or records.", options: [{ id: "1kg", label: "1kg", price: 1900 }, { id: "5kg", label: "5kg", price: 9500 }, { id: "10kg", label: "10kg", price: 19500 }, { id: "25kg", label: "25kg", price: 48000 }, { id: "50kg", label: "50kg", price: 95000 }] },
+  { id: "rice-10kg", name: "Parboiled Rice", category: "foodstuffs-dry-groceries", unit: "10kg bag", price: 20500, emoji: "🍚", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Long-grain parboiled rice, smaller bag.", catalogueReview: "Same product name and overlapping package sizes as other parboiled rice records, but package prices differ; confirm whether these are separate brands or records.", options: [{ id: "1kg", label: "1kg", price: 1900 }, { id: "5kg", label: "5kg", price: 9500 }, { id: "10kg", label: "10kg", price: 20500 }, { id: "25kg", label: "25kg", price: 48000 }, { id: "50kg", label: "50kg", price: 95000 }] },
   { id: "beans-5kg", name: "Brown Beans", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 9500, emoji: "🫘", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Clean dried brown beans." },
   { id: "garri-5kg", name: "Garri", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 5500, emoji: "🥣", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Dry-milled cassava garri." },
   { id: "semo-5kg", name: "Semovita", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 7500, emoji: "🍲", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Semolina swallow flour." },
@@ -221,16 +228,16 @@ window.HB_PRODUCTS = [
   { id: "sanitiser-500", name: "Hand Sanitiser", category: "household-cleaning", unit: "500ml bottle", price: 2900, emoji: "🧴", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Hand sanitiser." },
   { id: "a4-ream", name: "A4 Printing Paper", category: "office-stationery", unit: "Ream (500 sheets)", price: 6800, emoji: "📄", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "White A4 paper." },
   { id: "liners-30", name: "Bin Liners (Large)", category: "household-cleaning", unit: "Roll of 30", price: 2800, emoji: "🗑️", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Large refuse liners." },
-  { id: "cups-100", name: "Disposable Cups", category: "packaging-disposables", unit: "Pack of 100", price: 3400, emoji: "🥛", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Paper cups for water and hot drinks." },
+  { id: "cups-100", name: "Disposable Cups", category: "packaging-disposables", unit: "Pack of 100", price: 3400, emoji: "🥛", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Paper cups for water and hot drinks.", catalogueReview: "Another disposable-cup record has identical name, unit, prices and description but a different placeholder emoji; confirm duplicate vs separate item." },
   { id: "kitchen-6", name: "Kitchen Paper Towels", category: "household-cleaning", unit: "Pack of 6 rolls", price: 4200, emoji: "🧻", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Absorbent kitchen towels." },
   { id: "tissue-bulk", name: "Bulk Toilet Tissue", category: "household-cleaning", unit: "Carton of 40 rolls", price: 11500, emoji: "🧻", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Carton of toilet tissue for guesthouses and offices." },
   { id: "guest-50", name: "Guest Toiletry Sets", category: "hotel-restaurant-hospitality", unit: "Box of 50 sets", price: 14500, emoji: "🏨", stock: "low_stock", image: "assets/images/hero-photo.jpg", description: "Soap and toiletry sets for guest rooms." },
   { id: "towel-12", name: "Hand Towels", category: "hotel-restaurant-hospitality", unit: "Pack of 12", price: 9800, emoji: "🧖", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Cotton hand towels for salons and guesthouses." },
   { id: "local-rice", name: "Local Rice", category: "foodstuffs-dry-groceries", unit: "25kg bag", price: 47000, emoji: "🍚", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Local rice suitable for home and bulk cooking." },
   { id: "foreign-rice", name: "Foreign Rice", category: "foodstuffs-dry-groceries", unit: "25kg bag", price: 50000, emoji: "🍚", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Imported rice, clean and premium." },
-  { id: "parboiled-rice", name: "Parboiled Rice", category: "foodstuffs-dry-groceries", unit: "25kg bag", price: 48000, emoji: "🍚", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Long-grain parboiled rice." },
+  { id: "parboiled-rice", name: "Parboiled Rice", category: "foodstuffs-dry-groceries", unit: "25kg bag", price: 48000, emoji: "🍚", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Long-grain parboiled rice.", catalogueReview: "Same product name and overlapping package sizes as other parboiled rice records, but package prices differ; confirm whether these are separate brands or records." },
   { id: "ofada-rice", name: "Ofada Rice", category: "foodstuffs-dry-groceries", unit: "25kg bag", price: 52000, emoji: "🍚", stock: "low_stock", image: "assets/images/hero-photo.jpg", description: "Traditional Ofada rice, hearty and aromatic." },
-  { id: "brown-beans", name: "Brown Beans", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 9500, emoji: "🫘", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Clean dried brown beans." },
+  { id: "brown-beans", name: "Brown Beans", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 9500, emoji: "🫘", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Clean dried brown beans.", parentProductId: "beans-5kg", duplicateOf: "beans-5kg" },
   { id: "white-beans", name: "White Beans", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 9800, emoji: "🫘", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "White bean variety for soups and stews." },
   { id: "honey-beans", name: "Honey Beans", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 10200, emoji: "🫘", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Sweet, flavourful honey beans." },
   { id: "oloyin-beans", name: "Oloyin Beans", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 9900, emoji: "🫘", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Popular Oloyin beans for household cooking." },
@@ -241,7 +248,7 @@ window.HB_PRODUCTS = [
   { id: "cassava-flour", name: "Cassava Flour", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 7600, emoji: "🥣", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Cassava flour for cooking and baking." },
   { id: "wheat-flour", name: "Wheat Flour", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 8500, emoji: "🌾", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "All-purpose wheat flour for baking and cooking." },
   { id: "semolina", name: "Semolina", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 7800, emoji: "🌾", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Fine semolina for pudding and porridge." },
-  { id: "semovita-product", name: "Semovita", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 7500, emoji: "🍲", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Semolina swallow flour." },
+  { id: "semovita-product", name: "Semovita", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 7500, emoji: "🍲", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Semolina swallow flour.", parentProductId: "semo-5kg", duplicateOf: "semo-5kg" },
   { id: "maize", name: "Maize", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 7000, emoji: "🌽", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Dry maize grains for pap and grits." },
   { id: "millet", name: "Millet", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 7200, emoji: "🌾", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Millet grains for porridge and flour." },
   { id: "guinea-corn", name: "Guinea Corn", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 7100, emoji: "🌾", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Guinea corn grains for traditional meals." },
@@ -249,7 +256,7 @@ window.HB_PRODUCTS = [
   { id: "salt", name: "Salt", category: "foodstuffs-dry-groceries", unit: "1kg pack", price: 1100, emoji: "🧂", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Table salt for everyday cooking." },
   { id: "custard-powder", name: "Custard Powder", category: "foodstuffs-dry-groceries", unit: "500g pack", price: 2900, emoji: "🥣", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Custard powder for breakfast desserts." },
   { id: "cornflakes", name: "Cornflakes", category: "foodstuffs-dry-groceries", unit: "500g pack", price: 3300, emoji: "🌽", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Crispy breakfast cereal." },
-  { id: "spaghetti-item", name: "Spaghetti", category: "foodstuffs-dry-groceries", unit: "Carton of 20 packs", price: 17500, emoji: "🍝", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Dried spaghetti, carton." },
+  { id: "spaghetti-item", name: "Spaghetti", category: "foodstuffs-dry-groceries", unit: "Carton of 20 packs", price: 17500, emoji: "🍝", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Dried spaghetti, carton.", parentProductId: "spaghetti-20", duplicateOf: "spaghetti-20" },
   { id: "macaroni", name: "Macaroni", category: "foodstuffs-dry-groceries", unit: "Carton of 20 packs", price: 17000, emoji: "🍜", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Dry macaroni pieces for soups and pasta meals." },
   { id: "noodles-item", name: "Noodles", category: "foodstuffs-dry-groceries", unit: "Carton of 40", price: 9000, emoji: "🍜", stock: "low_stock", image: "assets/images/hero-photo.jpg", description: "Quick-cook noodles in a carton." },
   { id: "groundnuts", name: "Groundnuts", category: "foodstuffs-dry-groceries", unit: "5kg bag", price: 9000, emoji: "🥜", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Roasted or raw groundnuts." },
@@ -257,11 +264,11 @@ window.HB_PRODUCTS = [
   { id: "dried-fish", name: "Dried Fish", category: "foodstuffs-dry-groceries", unit: "1kg pack", price: 7000, emoji: "🐟", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Dried fish for authentic meals." },
   { id: "washing-powder", name: "Washing Powder", category: "household-cleaning", unit: "2kg pack", price: 4800, emoji: "🧺", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Laundry washing powder." },
   { id: "liquid-detergent", name: "Liquid Detergent", category: "household-cleaning", unit: "750ml bottle", price: 2200, emoji: "🧴", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Fabric and household liquid detergent." },
-  { id: "dishwashing-liquid", name: "Dishwashing Liquid", category: "household-cleaning", unit: "750ml bottle", price: 1900, emoji: "🍽️", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Grease-cutting dish liquid." },
+  { id: "dishwashing-liquid", name: "Dishwashing Liquid", category: "household-cleaning", unit: "750ml bottle", price: 1900, emoji: "🍽️", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Grease-cutting dish liquid.", parentProductId: "dishwash-750", duplicateOf: "dishwash-750" },
   { id: "toilet-cleaner", name: "Toilet Cleaner", category: "household-cleaning", unit: "1 litre bottle", price: 2400, emoji: "🧼", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Effective toilet cleaner for daily hygiene." },
-  { id: "floor-cleaner", name: "Floor Cleaner", category: "household-cleaning", unit: "1 litre bottle", price: 2400, emoji: "🧹", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Multi-surface floor cleaner." },
+  { id: "floor-cleaner", name: "Floor Cleaner", category: "household-cleaning", unit: "1 litre bottle", price: 2400, emoji: "🧹", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Multi-surface floor cleaner.", parentProductId: "floor-1l", duplicateOf: "floor-1l" },
   { id: "disinfectant", name: "Disinfectant", category: "household-cleaning", unit: "1 litre bottle", price: 2800, emoji: "🧴", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Disinfecting solution for surfaces and shared areas." },
-  { id: "bleach-item", name: "Bleach", category: "household-cleaning", unit: "1 litre bottle", price: 1600, emoji: "🪣", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Household bleach." },
+  { id: "bleach-item", name: "Bleach", category: "household-cleaning", unit: "1 litre bottle", price: 1600, emoji: "🪣", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Household bleach.", parentProductId: "bleach-1l", duplicateOf: "bleach-1l" },
   { id: "air-freshener", name: "Air Freshener", category: "household-cleaning", unit: "1 can", price: 1700, emoji: "🌬️", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Freshens rooms and shared spaces." },
   { id: "insecticide", name: "Insecticide", category: "household-cleaning", unit: "1 bottle", price: 2600, emoji: "🪲", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Indoor insect treatment liquid." },
   { id: "mosquito-repellent", name: "Mosquito Repellent", category: "household-cleaning", unit: "1 can", price: 2100, emoji: "🦟", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Mosquito repellent for homes and rooms." },
@@ -284,7 +291,7 @@ window.HB_PRODUCTS = [
   { id: "bath-mats", name: "Bath Mats", category: "household-cleaning", unit: "1 unit", price: 4200, emoji: "🛁", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Absorbent bath mats for bathroom use." },
   { id: "takeaway-food-packs", name: "Takeaway Food Packs", category: "packaging-disposables", unit: "Pack of 50", price: 5500, emoji: "🥡", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Disposable takeaway packs for meals." },
   { id: "disposable-plates", name: "Disposable Plates", category: "packaging-disposables", unit: "Pack of 50", price: 4200, emoji: "🍽️", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Food service disposable plates." },
-  { id: "disposable-cups", name: "Disposable Cups", category: "packaging-disposables", unit: "Pack of 100", price: 3400, emoji: "🥤", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Paper cups for water and hot drinks." },
+  { id: "disposable-cups", name: "Disposable Cups", category: "packaging-disposables", unit: "Pack of 100", price: 3400, emoji: "🥤", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Paper cups for water and hot drinks.", catalogueReview: "Another disposable-cup record has identical name, unit, prices and description but a different placeholder emoji; confirm duplicate vs separate item." },
   { id: "disposable-spoons", name: "Disposable Spoons", category: "packaging-disposables", unit: "Pack of 100", price: 2200, emoji: "🥄", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Single-use spoons." },
   { id: "disposable-forks", name: "Disposable Forks", category: "packaging-disposables", unit: "Pack of 100", price: 2200, emoji: "🍴", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Single-use forks." },
   { id: "disposable-knives", name: "Disposable Knives", category: "packaging-disposables", unit: "Pack of 100", price: 2200, emoji: "🔪", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Single-use knives." },
@@ -321,7 +328,7 @@ window.HB_PRODUCTS = [
   { id: "canned-tuna", name: "Canned Tuna", category: "beverages-packaged-foods", unit: "Tin", price: 2700, emoji: "🐟", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Canned tuna in oil or water." },
   { id: "canned-vegetables", name: "Canned Vegetables", category: "beverages-packaged-foods", unit: "Tin", price: 2500, emoji: "🥦", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Canned vegetables for convenience cooking." },
   { id: "breakfast-cereals", name: "Breakfast Cereals", category: "beverages-packaged-foods", unit: "Pack", price: 3500, emoji: "🌾", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Ready-to-eat breakfast cereal." },
-  { id: "powdered-milk-item", name: "Powdered Milk", category: "beverages-packaged-foods", unit: "400g tin", price: 4800, emoji: "🥛", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Full-cream powdered milk." },
+  { id: "powdered-milk-item", name: "Powdered Milk", category: "beverages-packaged-foods", unit: "400g tin", price: 4800, emoji: "🥛", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Full-cream powdered milk.", parentProductId: "milk-400", duplicateOf: "milk-400" },
   { id: "evaporated-milk", name: "Evaporated Milk", category: "beverages-packaged-foods", unit: "Tin", price: 2600, emoji: "🥛", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Evaporated milk for drinks and recipes." },
   { id: "a4-paper", name: "A4 Paper", category: "office-stationery", unit: "Ream (500 sheets)", price: 6800, emoji: "📄", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "White A4 paper for printing and copying." },
   { id: "a3-paper", name: "A3 Paper", category: "office-stationery", unit: "Ream", price: 9200, emoji: "📄", stock: "in_stock", image: "assets/images/hero-photo.jpg", description: "Large format A3 drafting and printing paper." },
@@ -500,8 +507,49 @@ window.HB_PRODUCTS = [
   });
 })();
 
+window.HB_PRODUCT_CATEGORY_OVERRIDES = {
+  "cornflakes": "beverages-packaged-foods"
+};
+var builtInSubcategoryOverrides = {
+  "cornflakes": "breakfast-cereals",
+  "cocoa-400": "milk-dairy",
+  "guest-50": "guest-toiletries",
+  "toilet-rolls": "tissue-paper",
+  "scouring-pads": "cleaning-tools",
+  "disposable-knives": "plates-cutlery",
+  "powdered-beverages": "milk-dairy",
+  "envelopes": "filing-documentation",
+  "drawing-pins": "desk-accessories",
+  "paper-clips": "desk-accessories",
+  "printing-ink": "office-equipment",
+  "whiteboard-erasers": "desk-accessories",
+  "staplers": "desk-accessories",
+  "staples-item": "desk-accessories",
+  "toilet-amenities": "guest-toiletries",
+  "kitchen-cleaning-tools": "commercial-cleaning",
+  "eggs-30": "",
+  "tomato-50": "",
+  "palmoil-4l": "",
+  "vegoil-5l": "",
+  "pads-8": "",
+  "lotion-400": "",
+  "custard-powder": "",
+  "air-freshener": "",
+  "sealing-tapes": "",
+  "tissue-dispensers": "",
+  "hotel-food-storage-containers": "",
+  "disposable-guest-supplies": ""
+};
 window.HB_PRODUCTS.forEach(function (product) {
-  if (!product.subcategory) product.subcategory = window.HB.productSubcategory(product);
+  if (window.HB_PRODUCT_CATEGORY_OVERRIDES[product.id]) product.category = window.HB_PRODUCT_CATEGORY_OVERRIDES[product.id];
+  if (Object.prototype.hasOwnProperty.call(builtInSubcategoryOverrides, product.id)) {
+    product.subcategory = builtInSubcategoryOverrides[product.id];
+  } else {
+    product.subcategory = inferBuiltInSubcategory(product) || "";
+  }
+  var subcategory = window.HB.getSubcategory(product.subcategory);
+  if (!subcategory || subcategory.category !== product.category) product.subcategory = "";
+  product.needsSubcategoryReview = !product.subcategory;
 });
 
 /* Home-page "popular" picks. Chosen by us, NOT from sales data. */

@@ -22,14 +22,17 @@
       return raw.map(function (i) {
         var productId = (i && (i.productId || i.id)) || null;
         var product = productId && HB.getProduct(productId);
-        if (!product || !product.active) return null;
+        if (!product || !HB.isProductActive(product)) return null;
+        if (i && i.brandId !== undefined && String(i.brandId || "") !== String(product.brandId || "")) return null;
         var option = HB.getProductOption(product, i && i.optionId ? i.optionId : null);
+        if (i && i.optionId && !option) return null;
         var qty = Number(i && i.qty);
         if (!Number.isInteger(qty) || qty < 1) return null;
         return {
           key: i && i.key ? i.key : HB.makeCartItemKey(productId, option ? option.id : "default"),
           id: productId,
           productId: productId,
+          brandId: product.brandId || "",
           optionId: option ? option.id : "default",
           unit: option ? option.label : product.unit,
           price: option ? option.price : product.price,
@@ -39,7 +42,7 @@
     } catch (e) { return []; }
   }
   function save() {
-    HB.storage.write("local", KEY, items.map(function (i) { return { key: i.key, productId: i.productId || i.id, optionId: i.optionId || "default", qty: i.qty }; }));
+    HB.storage.write("local", KEY, items.map(function (i) { return { key: i.key, productId: i.productId || i.id, brandId: i.brandId || "", optionId: i.optionId || "default", qty: i.qty }; }));
     window.dispatchEvent(new Event("hb:cart-change"));
   }
   HB.Cart = {
@@ -50,15 +53,17 @@
         var p = HB.getProduct(i.productId || i.id);
         if (!p) return null;
         var option = HB.getProductOption(p, i.optionId || null);
+        if (!option) return null;
         var total = Number(option ? option.price : p.price) * i.qty;
-        return { key: itemKey(i), product: p, option: option, qty: i.qty, total: total, productId: p.id, unit: option ? option.label : p.unit, price: option ? option.price : p.price };
+        return { key: itemKey(i), product: p, brandId: p.brandId || "", option: option, qty: i.qty, total: total, productId: p.id, unit: option ? option.label : p.unit, price: option ? option.price : p.price };
       }).filter(function (l) { return !!l && !!l.product; });
     },
     count: function () { return items.reduce(function (s, i) { return s + i.qty; }, 0); },
     subtotal: function () { return this.lines().reduce(function (s, l) { return s + l.total; }, 0); },
     add: function (id, qty, optionId) {
-      var p = HB.getProduct(id); if (!p || !p.active || p.stock === "out_of_stock") return;
+      var p = HB.getProduct(id); if (!p || !HB.isProductActive(p) || p.stock === "out_of_stock") return;
       var option = HB.getProductOption(p, optionId);
+      if (!option) return;
       qty = Math.max(1, parseInt(qty, 10) || 1);
       var key = HB.makeCartItemKey(id, option.id);
       var f = findItem(key) || items.filter(function (i) { return (i.productId || i.id) === id && (i.optionId || "default") === option.id; })[0];
@@ -66,10 +71,11 @@
         f.qty = Math.min(MAX, f.qty + qty);
         f.unit = option.label;
         f.price = option.price;
+        f.brandId = p.brandId || "";
         f.optionId = option.id;
         f.key = itemKey(f);
       } else {
-        items.push({ key: key, id: id, productId: id, optionId: option.id, unit: option.label, price: option.price, qty: Math.min(MAX, qty) });
+        items.push({ key: key, id: id, productId: id, brandId: p.brandId || "", optionId: option.id, unit: option.label, price: option.price, qty: Math.min(MAX, qty) });
       }
       save();
     },
@@ -97,7 +103,8 @@
     }
     var rows = lines.map(function (l) {
       var p = l.product, n = HB.escapeHtml(p.name), optionLabel = (l.option && l.option.label) ? l.option.label : p.unit, linePrice = (l.option && l.option.price) ? l.option.price : p.price, itemKey = l.key || HB.makeCartItemKey(p.id, l.option ? l.option.id : "default");
-      return '<li class="cart-item" data-id="' + p.id + '" data-key="' + HB.escapeHtml(itemKey) + '"><div class="cart-thumb">' + HB.imgTag(p) + "</div><div class=\"cart-info\"><h3>" + n + '</h3><p class="muted">' + HB.escapeHtml(optionLabel) + " · " + HB.formatNaira(linePrice) + " each</p>" +
+      var details = [p.brand, p.variantName, optionLabel].filter(Boolean).join(" · ");
+      return '<li class="cart-item" data-id="' + p.id + '" data-key="' + HB.escapeHtml(itemKey) + '"><div class="cart-thumb">' + HB.imgTag(p) + "</div><div class=\"cart-info\"><h3>" + n + '</h3><p class="muted">' + HB.escapeHtml(details) + " · " + HB.formatNaira(linePrice) + " each</p>" +
         '<div class="cart-controls"><div class="qty" role="group" aria-label="Quantity for ' + n + '"><button type="button" class="qty-btn" data-act="dec" aria-label="Decrease quantity of ' + n + '">−</button>' +
         '<input class="qty-input" type="number" inputmode="numeric" min="1" max="' + MAX + '" value="' + l.qty + '" aria-label="Quantity of ' + n + '"><button type="button" class="qty-btn" data-act="inc" aria-label="Increase quantity of ' + n + '">+</button></div>' +
         '<button type="button" class="link-btn" data-act="remove" aria-label="Remove ' + n + ' from basket">' + HB.icons.trash + " Remove</button></div></div>" +

@@ -201,8 +201,15 @@
   };
   HB.imgTag = function (p) {
     var cat = HB.getCategory(p.category) || {};
-    var src = CFG.USE_PRODUCT_PHOTOS ? ROOT + p.image : HB.placeholderImage(p.emoji || cat.emoji, cat.color);
-    return '<img src="' + src + '" alt="' + HB.escapeHtml(p.name) + '" loading="lazy" width="400" height="300" data-fallback="1" data-emoji="' + HB.escapeHtml(p.emoji || cat.emoji || "🛒") + '" data-color="' + (cat.color || "") + '">';
+    var uploadedImage = /^data:image\/(?:jpeg|png|gif|webp);base64,/i.test(String(p.image || ""));
+    var brand = p.brandId && HB.getBrand ? HB.getBrand(p.brandId) : null;
+    var brandImage = brand && brand.active !== false ? String(brand.image || "") : "";
+    var uploadedBrandImage = /^data:image\/(?:jpeg|png|gif|webp);base64,/i.test(brandImage);
+    var brandAssetImage = /^assets\/images\/[A-Za-z0-9._/-]+\.(?:jpe?g|png|gif|webp)$/i.test(brandImage) && brandImage.indexOf("..") < 0;
+    var brandSrc = uploadedBrandImage ? brandImage : (brandAssetImage ? ROOT + brandImage : "");
+    var src = uploadedImage ? p.image : (brandSrc || (CFG.USE_PRODUCT_PHOTOS ? ROOT + p.image : HB.placeholderImage(p.emoji || cat.emoji, cat.color)));
+    var alt = p.brand ? p.brand + " " + p.name : p.name;
+    return '<img src="' + HB.escapeHtml(src) + '" alt="' + HB.escapeHtml(alt) + '" loading="lazy" width="400" height="300" data-fallback="1" data-emoji="' + HB.escapeHtml(p.emoji || cat.emoji || "🛒") + '" data-color="' + (cat.color || "") + '">';
   };
   document.addEventListener("error", function (e) {
     var t = e.target;
@@ -231,19 +238,58 @@
     if (Array.isArray(p.options) && p.options.length) return p.options.map(function (opt, index) { return HB.normalizeProductOption(p, opt, index); });
     return [HB.normalizeProductOption(p, { id: "default", label: p.unit || "Standard", price: p.price }, 0)];
   };
+  HB.productFamilyRootId = function (product) {
+    var p = typeof product === "string" ? HB.getProduct(product) : product;
+    return p ? (p.parentProductId || p.id) : "";
+  };
+  HB.getProductFamilyMembers = function (rootId, includeInactive) {
+    var products = HB.activeProducts();
+    if (includeInactive) {
+      var root = HB.getProduct(rootId);
+      if (root && !products.some(function (product) { return product.id === root.id; })) products.push(root);
+    }
+    return products.filter(function (p) {
+      return (p.id === rootId || p.parentProductId === rootId) && (includeInactive || p.active);
+    });
+  };
+  HB.getProductFamilyGroups = function (products) {
+    var groups = {}, out = [];
+    (products || []).forEach(function (product) {
+      var rootId = HB.productFamilyRootId(product);
+      if (!rootId) return;
+      if (!groups[rootId]) {
+        var root = HB.getProduct(rootId) || product;
+        groups[rootId] = { id: rootId, root: root, name: root.familyName || root.name, members: [] };
+        out.push(groups[rootId]);
+      }
+      groups[rootId].members.push(product);
+    });
+    out.forEach(function (group) {
+      group.members.sort(function (a, b) { return (a.id === group.id ? -1 : 0) - (b.id === group.id ? -1 : 0) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id); });
+    });
+    return out;
+  };
+  HB.defaultProductFamilyMember = function (family) {
+    var members = family && family.members || [];
+    return members.filter(function (member) { return !!member.brandId; })[0] ||
+      members.filter(function (member) { return member.id === (family && family.id); })[0] || members[0] || null;
+  };
+  HB.productVariantLabel = function (product) {
+    var parts = [product.brand, product.variantName].filter(Boolean);
+    return parts.length ? parts.join(" · ") : product.name;
+  };
   HB.getProductOption = function (product, optionId) {
     var opts = HB.getProductOptions(product);
     if (!opts.length) return null;
     if (!optionId) return opts[0];
-    var match = opts.filter(function (opt) { return opt.id === optionId; })[0];
-    return match || opts[0];
+    return opts.filter(function (opt) { return opt.id === optionId; })[0] || null;
   };
   HB.makeCartItemKey = function (productId, optionId) {
     return String(productId || "product") + "::" + String(optionId || "default");
   };
   HB.updateProductCardOptionPrice = function (card) {
     if (!card) return;
-    var p = HB.getProduct(card.dataset.id);
+    var p = HB.getProduct(card.dataset.selected || card.dataset.id);
     if (!p) return;
     var select = card.querySelector(".product-option-select");
     var priceEl = card.querySelector(".product-price");
@@ -252,20 +298,50 @@
     if (priceEl && option) priceEl.textContent = HB.formatNaira(option.price);
     if (unitEl && option) unitEl.textContent = option.label;
   };
+  HB.updateProductCardVariant = function (card, productId) {
+    if (!card) return;
+    var p = HB.getProduct(productId), select = card.querySelector(".product-option-select");
+    if (!p) return;
+    card.dataset.selected = p.id;
+    var img = card.querySelector(".product-media img");
+    if (img) img.outerHTML = HB.imgTag(p);
+    var meta = card.querySelector(".product-variant-meta");
+    if (meta) meta.textContent = [p.brand, p.variantName].filter(Boolean).join(" · ");
+    var stock = card.querySelector(".product-stock");
+    if (stock) stock.innerHTML = HB.stockBadge(p.stock);
+    var options = HB.getProductOptions(p), defaultOption = HB.defaultProductOption(p, options);
+    if (select) {
+      select.innerHTML = options.map(function (option) {
+        return '<option value="' + HB.escapeHtml(option.id) + '"' + (option.id === defaultOption.id ? " selected" : "") + ">" + HB.escapeHtml(option.label) + "</option>";
+      }).join("");
+    }
+    var add = card.querySelector("[data-add]");
+    if (add) { add.disabled = p.stock === "out_of_stock"; add.textContent = p.stock === "out_of_stock" ? "Unavailable" : "Add to Cart"; }
+    card.classList.toggle("is-unavailable", p.stock === "out_of_stock");
+    HB.updateProductCardOptionPrice(card);
+  };
   HB.defaultProductOption = function (product, options) {
     var unit = String(product.unit || "").trim().toLowerCase();
     var direct = options.filter(function (opt) { return String(opt.label || opt.unit || "").trim().toLowerCase() === unit || String(opt.label || opt.unit || "").trim().toLowerCase().indexOf(unit) > -1; })[0];
     return direct || options[0] || { id: "default", label: product.unit || "Standard", price: product.price };
   };
-  HB.productCard = function (p) {
+  HB.productCard = function (family) {
+    var members = family.members || [family], rootId = family.id || HB.productFamilyRootId(family), root = family.root || HB.getProduct(rootId) || family;
+    var p = HB.defaultProductFamilyMember(family) || members.filter(function (member) { return member.id === rootId; })[0] || members[0];
     var cat = HB.getCategory(p.category), oos = p.stock === "out_of_stock", options = HB.getProductOptions(p), defaultOption = HB.defaultProductOption(p, options);
+    var familyName = family.name || root.familyName || root.name;
+    var allBranded = members.length > 0 && members.every(function (member) { return !!member.brandId; });
+    var variantLabel = allBranded ? "Brand" : "Brand / variant";
+    var variantSelector = members.length > 1 ? '<label class="product-option-label"><span>' + variantLabel + '</span><select class="product-variant-select" aria-label="Choose a ' + (allBranded ? "brand" : "brand or variant") + ' for ' + HB.escapeHtml(familyName) + '">' + members.map(function (member) {
+      return '<option value="' + HB.escapeHtml(member.id) + '"' + (member.id === p.id ? ' selected' : '') + '>' + HB.escapeHtml(HB.productVariantLabel(member)) + '</option>';
+    }).join("") + '</select></label>' : "";
     var optionSelector = options.length > 1 ? '<label class="product-option-label"><span>Package</span><select class="product-option-select" aria-label="Choose measurement for ' + HB.escapeHtml(p.name) + '">' + options.map(function (o) {
       return '<option value="' + HB.escapeHtml(o.id) + '"' + (o.id === defaultOption.id ? ' selected' : '') + '>' + HB.escapeHtml(o.label) + '</option>';
     }).join("") + '</select></label>' : "";
-    return '<article class="product-card' + (oos ? " is-unavailable" : "") + '" data-id="' + p.id + '"><div class="product-media">' + HB.imgTag(p) + "</div>" +
-      '<div class="product-body"><p class="product-cat">' + HB.escapeHtml(cat ? cat.name : "") + "</p><h3 class=\"product-name\">" + HB.escapeHtml(p.name) + "</h3>" +
-      '<p class="product-unit">' + HB.escapeHtml(defaultOption.label) + "</p><p class=\"product-stock\">" + HB.stockBadge(p.stock) + "</p>" +
-      '<p class="product-price">' + HB.formatNaira(defaultOption.price) + '</p>' + optionSelector + '<div class="product-buy">' + qtyControl(p.name) +
+    return '<article class="product-card' + (oos ? " is-unavailable" : "") + '" data-id="' + HB.escapeHtml(rootId) + '" data-selected="' + HB.escapeHtml(p.id) + '"><div class="product-media">' + HB.imgTag(p) + "</div>" +
+      '<div class="product-body"><p class="product-cat">' + HB.escapeHtml(cat ? cat.name : "") + "</p><h3 class=\"product-name\">" + HB.escapeHtml(familyName) + "</h3>" +
+      '<p class="product-variant-meta">' + HB.escapeHtml([p.brand, p.variantName].filter(Boolean).join(" · ")) + '</p><p class="product-unit">' + HB.escapeHtml(defaultOption.label) + "</p><p class=\"product-stock\">" + HB.stockBadge(p.stock) + "</p>" +
+      '<p class="product-price">' + HB.formatNaira(defaultOption.price) + '</p>' + variantSelector + optionSelector + '<div class="product-buy">' + qtyControl(familyName) +
       '<button type="button" class="btn btn-primary add-btn" data-add' + (oos ? " disabled" : "") + ">" + (oos ? "Unavailable" : "Add to Cart") + "</button></div>" +
       '<button type="button" class="link-btn details-btn" data-details>View details</button></div></article>';
   };
@@ -274,13 +350,14 @@
     return { input: input, qty: Math.max(1, Math.min(CFG.MAX_QTY, parseInt(input.value, 10) || 1)) };
   }
   function addToCart(id, scope, btn) {
-    var q = readQty(scope), p = HB.getProduct(id);
-    if (!p || p.stock === "out_of_stock") return;
+    var q = readQty(scope), selected = scope.dataset.selected || id, p = HB.getProduct(selected);
+    if (!p || !HB.isProductActive(p) || p.stock === "out_of_stock") return;
     var select = scope.querySelector(".product-option-select");
     var option = HB.getProductOption(p, select ? select.value : null);
-    HB.Cart.add(id, q.qty, option ? option.id : null);
+    if (!option) return;
+    HB.Cart.add(p.id, q.qty, option.id);
     q.input.value = 1;
-    HB.toast(q.qty + " × " + p.name + " (" + option.label + ") added to your basket");
+    HB.toast(q.qty + " × " + p.name + " (" + HB.productVariantLabel(p) + " · " + option.label + ") added to your basket");
     if (btn) {
       btn.classList.add("added"); btn.innerHTML = HB.icons.check + " Added";
       setTimeout(function () { btn.classList.remove("added"); btn.textContent = "Add to Cart"; }, 1500);
@@ -289,11 +366,34 @@
   /* Product details: opens on the same page (full screen on phones, a card on larger screens).
      One HomeBasket price, pack size, availability, quantity with a live total, Add to Cart / Order now.
      It never shows supplier names, costs or stock counts. */
-  HB.showProductDetails = function (id) {
-    var p = HB.getProduct(id); if (!p || !p.active) return;
+  HB.showProductDetails = function (id, selectedProductId) {
+    var clicked = HB.getProduct(id), rootId = HB.productFamilyRootId(clicked);
+    if (!clicked || !rootId) return;
+    var members = HB.getProductFamilyMembers(rootId);
+    var family = { id: rootId, members: members };
+    var p = members.filter(function (member) { return member.id === selectedProductId; })[0] || HB.defaultProductFamilyMember(family);
+    if (!p || !HB.isProductActive(p)) return;
     var MAXQ = CFG.MAX_QTY || 99;
-    var cat = HB.getCategory(p.category) || { name: "Shop" }, oos = p.stock === "out_of_stock", qty = 1, options = HB.getProductOptions(p), defaultOption = HB.defaultProductOption(p, options);
-    var stockText = HB.STOCK[p.stock] ? HB.STOCK[p.stock][0] : "In stock";
+    var cat = HB.getCategory(p.category) || { name: "Shop" }, qty = 1;
+    var familyRoot = HB.getProduct(rootId) || p, familyName = familyRoot.familyName || familyRoot.name;
+    var allBranded = members.length > 0 && members.every(function (member) { return !!member.brandId; });
+    var variantLabel = allBranded ? "Brand" : "Brand / variant";
+    function optionMarkup(product) {
+      var opts = HB.getProductOptions(product), selected = HB.defaultProductOption(product, opts);
+      return opts.length > 1 ? '<div class="field"><label for="pd-option">Measurement / package</label><select id="pd-option">' + opts.map(function (option) {
+        return '<option value="' + HB.escapeHtml(option.id) + '"' + (option.id === selected.id ? ' selected' : '') + '>' + HB.escapeHtml(option.label) + "</option>";
+      }).join("") + "</select></div>" : "";
+    }
+    function variantMarkup() {
+      if (members.length === 1 && members[0].brandId) {
+        return '<div class="field"><label for="pd-variant">Brand</label><select id="pd-variant" aria-label="Selected brand for ' + HB.escapeHtml(familyName) + '" disabled><option value="' + HB.escapeHtml(p.id) + '" selected>' + HB.escapeHtml(HB.productVariantLabel(p)) + "</option></select></div>";
+      }
+      return members.length > 1 ? '<div class="field"><label for="pd-variant">' + variantLabel + '</label><select id="pd-variant" aria-label="Choose a ' + (allBranded ? "brand" : "brand or variant") + ' for ' + HB.escapeHtml(familyName) + '">' + members.map(function (member) {
+        return '<option value="' + HB.escapeHtml(member.id) + '"' + (member.id === p.id ? " selected" : "") + ">" + HB.escapeHtml(HB.productVariantLabel(member)) + "</option>";
+      }).join("") + "</select></div>" : "";
+    }
+    var options = HB.getProductOptions(p), defaultOption = HB.defaultProductOption(p, options);
+    var oos = p.stock === "out_of_stock", stockText = HB.STOCK[p.stock] ? HB.STOCK[p.stock][0] : "In stock";
     function ic(inner) { return '<svg class="pd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + inner + "</svg>"; }
     var I = {
       unit: ic('<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'),
@@ -304,15 +404,16 @@
       cart: ic('<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.4a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6"/>')
     };
     function tile(icon, label, value) { return '<div class="pd-tile">' + icon + "<div><span>" + label + "</span><strong>" + value + "</strong></div></div>"; }
-    var e = HB.escapeHtml, optionSelMarkup = options.length > 1 ? '<div class="field"><label for="pd-option">Measurement / package</label><select id="pd-option">' + options.map(function (o) { return '<option value="' + e(o.id) + '"' + (o.id === defaultOption.id ? ' selected' : '') + '>' + e(o.label) + '</option>'; }).join("") + '</select></div>' : "";
-    var body = '<div class="pd-layout"><div class="pd-media">' + HB.imgTag(p) + '</div><div class="pd-info">' +
-      '<h2 class="pd-name">' + e(p.name) + "</h2>" +
+    var e = HB.escapeHtml;
+    var body = '<div class="pd-layout"><div class="pd-media" id="pd-media">' + HB.imgTag(p) + '</div><div class="pd-info">' +
+      '<h2 class="pd-name" id="pd-name">' + e(p.name) + "</h2>" +
+      '<p class="product-variant-meta" id="pd-variant-meta"' + ([p.brand, p.variantName].filter(Boolean).length ? "" : " hidden") + ">" + e([p.brand, p.variantName].filter(Boolean).join(" · ")) + "</p>" +
       '<p class="pd-price-row"><span class="pd-price" id="pd-price">' + HB.formatNaira(defaultOption.price) + '</span><span class="pd-unit" id="pd-unit">' + e(defaultOption.label) + "</span></p>" +
       '<p class="pd-assure">' + I.shield + "<span>Price and availability are confirmed by HomeBasket before we accept your order.</span></p>" +
-      '<section class="pd-section"><h3>About this item</h3><p>' + e(p.description || "A HomeBasket essential.") + "</p></section>" +
-      '<div class="pd-tiles">' + tile(I.unit, "Pack size", e(defaultOption.label)) + tile(I.tag, "Category", e(cat.name)) + tile(I.ok, "Availability", e(stockText)) + tile(I.truck, "Delivery", "Fee shown at checkout") + "</div>" +
+      '<section class="pd-section"><h3>About this item</h3><p id="pd-description">' + e(p.description || "A HomeBasket essential.") + "</p></section>" +
+      '<div class="pd-tiles">' + tile(I.unit, "Pack size", '<span id="pd-pack-size">' + e(defaultOption.label) + "</span>") + tile(I.tag, "Category", e(cat.name)) + tile(I.ok, "Availability", '<span id="pd-availability">' + e(stockText) + "</span>") + tile(I.truck, "Delivery", "Fee shown at checkout") + "</div>" +
       '<p class="pd-more"><a href="' + HB.link("shop") + "?category=" + encodeURIComponent(p.category) + '">See more in ' + e(cat.name) + " &rarr;</a></p>" +
-      optionSelMarkup +
+      variantMarkup() + '<div id="pd-option-control">' + optionMarkup(p) + "</div>" +
       '<section class="pd-section"><h3>Quantity</h3><div class="pd-qty"><div class="qty" role="group" aria-label="Quantity"><button type="button" class="qty-btn" data-step="-1" aria-label="Decrease quantity"' + (oos ? " disabled" : "") + '>−</button>' +
         '<input id="pd-qty" class="qty-input" type="number" inputmode="numeric" min="1" max="' + MAXQ + '" step="1" value="1" aria-label="Quantity"' + (oos ? " disabled" : "") + '><button type="button" class="qty-btn" data-step="1" aria-label="Increase quantity"' + (oos ? " disabled" : "") + '>+</button></div><span class="note">Up to ' + MAXQ + ' per order</span></div>' +
         '<p class="pd-error field-error" id="pd-error" role="alert"></p></section>' +
@@ -323,26 +424,53 @@
     var m = HB.modal({ title: "Product details", wide: true, body: body });
     m.el.classList.add("pd-modal");
     var q = function (sel) { return m.el.querySelector(sel); };
-    var input = q("#pd-qty"), totalEl = q("#pd-total"), errEl = q("#pd-error"), addBtn = q("#pd-add"), orderBtn = q("#pd-order"), optionSel = q("#pd-option"), priceEl = q("#pd-price"), unitEl = q("#pd-unit");
+    var input = q("#pd-qty"), totalEl = q("#pd-total"), errEl = q("#pd-error"), addBtn = q("#pd-add"), orderBtn = q("#pd-order"), priceEl = q("#pd-price"), unitEl = q("#pd-unit");
     function valid(n) { return Number.isInteger(n) && n >= 1 && n <= MAXQ; }
     function refresh() {
-      var option = HB.getProductOption(p, optionSel ? optionSel.value : null);
-      var ok = valid(qty), line = ok ? option.price * qty : 0;
-      if (priceEl) priceEl.textContent = HB.formatNaira(option.price);
-      if (unitEl) unitEl.textContent = option.label;
+      var optionSel = q("#pd-option"), option = HB.getProductOption(p, optionSel ? optionSel.value : null);
+      var available = HB.isProductActive(p) && p.stock !== "out_of_stock";
+      var ok = valid(qty) && !!option, line = ok ? option.price * qty : 0;
+      if (priceEl && option) priceEl.textContent = HB.formatNaira(option.price);
+      if (unitEl && option) unitEl.textContent = option.label;
+      q("#pd-pack-size").textContent = option ? option.label : "Unavailable";
       totalEl.textContent = HB.formatNaira(line);
       errEl.textContent = ok ? "" : "Enter a whole number from 1 to " + MAXQ + ".";
       input.setAttribute("aria-invalid", ok ? "false" : "true");
-      if (!oos) { orderBtn.textContent = ok ? "Order now — " + HB.formatNaira(line) : "Order now"; addBtn.disabled = orderBtn.disabled = !ok; }
+      q("#pd-availability").textContent = HB.STOCK[p.stock] ? HB.STOCK[p.stock][0] : "In stock";
+      input.disabled = !available;
+      q("[data-step='-1']").disabled = q("[data-step='1']").disabled = !available;
+      addBtn.disabled = orderBtn.disabled = !available || !ok;
+      addBtn.textContent = available ? "Add to Cart" : "Currently unavailable";
+      orderBtn.textContent = !available ? "Currently unavailable" : (ok ? "Order now — " + HB.formatNaira(line) : "Order now");
+    }
+    function selectProduct(productId) {
+      var next = members.filter(function (member) { return member.id === productId; })[0];
+      if (!next) return;
+      p = next;
+      options = HB.getProductOptions(p);
+      defaultOption = HB.defaultProductOption(p, options);
+      qty = 1;
+      input.value = "1";
+      q("#pd-media").innerHTML = HB.imgTag(p);
+      q("#pd-name").textContent = p.name;
+      var meta = q("#pd-variant-meta"), metaText = [p.brand, p.variantName].filter(Boolean).join(" · ");
+      meta.textContent = metaText;
+      meta.hidden = !metaText;
+      q("#pd-description").textContent = p.description || "A HomeBasket essential.";
+      q("#pd-option-control").innerHTML = optionMarkup(p);
+      refresh();
     }
     m.el.addEventListener("click", function (ev) {
       var step = ev.target.closest("[data-step]");
       if (step) { var cur = Number.isInteger(qty) ? qty : 0; qty = Math.max(1, Math.min(MAXQ, cur + Number(step.dataset.step))); input.value = qty; refresh(); }
     });
-    if (optionSel) optionSel.addEventListener("change", refresh);
+    m.el.addEventListener("change", function (ev) {
+      if (ev.target.id === "pd-variant") selectProduct(ev.target.value);
+      if (ev.target.id === "pd-option") refresh();
+    });
     input.addEventListener("input", function () { var t = input.value.trim(), n = Number(t); qty = (t !== "" && Number.isInteger(n)) ? n : NaN; refresh(); });
-    addBtn.addEventListener("click", function () { if (!valid(qty)) return; var option = HB.getProductOption(p, optionSel ? optionSel.value : null); HB.Cart.add(p.id, qty, option.id); HB.toast(qty + " × " + p.name + " (" + option.label + ") added to your basket"); m.close(); });
-    orderBtn.addEventListener("click", function () { if (!valid(qty)) return; var option = HB.getProductOption(p, optionSel ? optionSel.value : null); HB.Cart.add(p.id, qty, option.id); window.location.href = HB.link("checkout"); });
+    addBtn.addEventListener("click", function () { if (!valid(qty)) return; var optionSel = q("#pd-option"), option = HB.getProductOption(p, optionSel ? optionSel.value : null); if (!option || !HB.isProductActive(p) || p.stock === "out_of_stock") return; HB.Cart.add(p.id, qty, option.id); HB.toast(qty + " × " + p.name + " (" + HB.productVariantLabel(p) + " · " + option.label + ") added to your basket"); m.close(); });
+    orderBtn.addEventListener("click", function () { if (!valid(qty)) return; var optionSel = q("#pd-option"), option = HB.getProductOption(p, optionSel ? optionSel.value : null); if (!option || !HB.isProductActive(p) || p.stock === "out_of_stock") return; HB.Cart.add(p.id, qty, option.id); window.location.href = HB.link("checkout"); });
     refresh();
   };
   HB.bindProductCards = function (container) {
@@ -353,10 +481,11 @@
       if (q) { var r = readQty(card); r.input.value = Math.max(1, Math.min(CFG.MAX_QTY, r.qty + (q.dataset.qty === "inc" ? 1 : -1))); return; }
       var add = e.target.closest("[data-add]");
       if (add) { addToCart(card.dataset.id, card, add); return; }
-      if (e.target.closest("[data-details]") || e.target.closest(".product-media") || e.target.closest(".product-name")) HB.showProductDetails(card.dataset.id);
+      if (e.target.closest("[data-details]") || e.target.closest(".product-media") || e.target.closest(".product-name")) HB.showProductDetails(card.dataset.id, card.dataset.selected);
     });
     container.addEventListener("change", function (e) {
       if (e.target.classList.contains("qty-input")) e.target.value = Math.max(1, Math.min(CFG.MAX_QTY, parseInt(e.target.value, 10) || 1));
+      if (e.target.classList.contains("product-variant-select")) HB.updateProductCardVariant(e.target.closest(".product-card"), e.target.value);
       if (e.target.classList.contains("product-option-select")) HB.updateProductCardOptionPrice(e.target.closest(".product-card"));
     });
   };

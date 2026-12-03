@@ -8,10 +8,14 @@
     var subGrid = document.getElementById("subcategory-grid");
     var count = document.getElementById("result-count"), empty = document.getElementById("empty-state"), errBox = document.getElementById("error-state");
     var params = new URLSearchParams(window.location.search), products = [];
+    var requestedCategory = params.get("category"), requestedSubcategory = params.get("subcategory");
+    var categoryId = HB.getCategory(requestedCategory) ? requestedCategory : "all";
+    var requestedSub = HB.getSubcategory(requestedSubcategory);
+    var assetRoot = document.body.dataset.root || "";
     var state = {
       q: (params.get("q") || "").trim(),
-      cat: HB.getCategory(params.get("category")) ? params.get("category") : "all",
-      subcat: HB.getSubcategory(params.get("subcategory")) && HB.getSubcategory(params.get("subcategory")).category === (HB.getCategory(params.get("category")) ? params.get("category") : "") ? params.get("subcategory") : "all",
+      cat: categoryId,
+      subcat: requestedSub && requestedSub.category === categoryId ? requestedSub.id : "all",
       sort: ["name-asc", "name-desc", "price-asc", "price-desc"].indexOf(params.get("sort")) > -1 ? params.get("sort") : "name-asc"
     };
 
@@ -20,9 +24,16 @@
     }).join("");
     chips.value = state.cat;
 
+    function productCountFor(subcategoryId) {
+      var assigned = products.filter(function (p) {
+        return p.active && p.category === state.cat && p.subcategory === subcategoryId && HB.productSubcategory(p) === subcategoryId;
+      });
+      return HB.getProductFamilyGroups(assigned).length;
+    }
+
     function renderSubcategories() {
       if (!subGrid) return;
-      if (state.cat === "all") {
+      if (state.cat === "all" || state.subcat !== "all") {
         subGrid.hidden = true; subGrid.innerHTML = ""; return;
       }
       var cats = HB.getSubcategoriesForCategory(state.cat);
@@ -34,37 +45,81 @@
       subGrid.innerHTML = cats.map(function (sub) {
         var href = window.location.pathname + "?category=" + encodeURIComponent(state.cat) + "&subcategory=" + encodeURIComponent(sub.id);
         var image = HB.subcategoryCoverImage ? HB.subcategoryCoverImage(state.cat, sub.id) : (sub.image || "assets/images/hero-photo.jpg");
-        return '<a class="subcategory-card' + (sub.id === active ? ' active' : '') + '" href="' + href + '"><div class="subcategory-image"><img src="' + image + '" alt="' + HB.escapeHtml(sub.name) + '" loading="lazy"></div><div class="subcategory-body"><span class="subcategory-kicker">' + HB.escapeHtml(HB.getCategory(state.cat).name) + '</span><h3>' + HB.escapeHtml(sub.name) + '</h3><p>' + HB.escapeHtml(sub.description || "Browse the product range.") + '</p><span class="subcategory-link">View Products <span aria-hidden="true">→</span></span></div></a>';
+        if (!/^(?:[a-z][a-z0-9+.-]*:|\/|data:)/i.test(image)) image = assetRoot + image;
+        var productCount = productCountFor(sub.id);
+        return '<a class="subcategory-card' + (sub.id === active ? ' active' : '') + '" href="' + href + '"><div class="subcategory-image"><img src="' + HB.escapeHtml(image) + '" alt="' + HB.escapeHtml(sub.name) + '" loading="lazy"></div><div class="subcategory-body"><span class="subcategory-kicker">' + HB.escapeHtml(HB.getCategory(state.cat).name) + '</span><h3>' + HB.escapeHtml(sub.name) + '</h3><p>' + HB.escapeHtml(sub.description || "Browse the product range.") + '</p><span class="subcategory-count">' + productCount + (productCount === 1 ? ' active product' : ' active products') + '</span><span class="subcategory-link">View Products <span aria-hidden="true">→</span></span></div></a>';
       }).join("");
       subGrid.hidden = false;
     }
 
+    function renderContext() {
+      var context = document.getElementById("shop-context");
+      if (!context) return;
+      if (state.cat === "all") {
+        context.innerHTML = "";
+      } else if (state.subcat !== "all") {
+        var sub = HB.getSubcategory(state.subcat), category = HB.getCategory(state.cat);
+        context.innerHTML = '<div class="catalog-context"><div><p class="subcategory-kicker">' + HB.escapeHtml(category.name) + '</p><h2>' + HB.escapeHtml(sub.name) + '</h2></div><a class="btn btn-outline btn-sm" href="' + window.location.pathname + '?category=' + encodeURIComponent(state.cat) + '">← All ' + HB.escapeHtml(category.name) + ' subcategories</a></div>';
+      } else {
+        var selectedCategory = HB.getCategory(state.cat);
+        context.innerHTML = '<div class="catalog-context"><div><h2>' + HB.escapeHtml(selectedCategory.name) + '</h2><p>Select a subcategory to see its products.</p></div><a class="btn btn-outline btn-sm" href="' + window.location.pathname + '">Browse all products</a></div>';
+      }
+    }
+
     function filtered() {
       var q = state.q.toLowerCase();
-      var list = products.filter(function (p) {
+      var matching = products.filter(function (p) {
+        var assignedSubcategory = HB.productSubcategory(p);
+        if (!assignedSubcategory) return false;
         if (state.cat !== "all" && p.category !== state.cat) return false;
-        if (state.subcat !== "all") {
-          var sub = HB.productSubcategory(p);
-          if (sub !== state.subcat && (p.subcategory || "") !== state.subcat) return false;
-        }
+        if (state.cat !== "all" && state.subcat === "all") return false;
+        if (state.subcat !== "all" && (p.category !== state.cat || p.subcategory !== state.subcat || assignedSubcategory !== state.subcat)) return false;
         if (!q) return true;
         var cat = HB.getCategory(p.category);
-        return (p.name + " " + p.description + " " + p.unit + " " + (cat ? cat.name : "")).toLowerCase().indexOf(q) > -1;
+        var root = HB.getProduct(HB.productFamilyRootId(p));
+        return (p.name + " " + p.description + " " + p.unit + " " + (p.brand || "") + " " + (p.variantName || "") + " " +
+          (root && root.familyName || "") + " " + (cat ? cat.name : "")).toLowerCase().indexOf(q) > -1;
       });
+      var matchingIds = {};
+      matching.forEach(function (product) { matchingIds[product.id] = true; });
+      var list = HB.getProductFamilyGroups(products.filter(function (product) {
+        return product.active && HB.productSubcategory(product) && (state.cat === "all" || product.category === state.cat) &&
+          (state.subcat === "all" || (product.category === state.cat && product.subcategory === state.subcat && HB.productSubcategory(product) === state.subcat));
+      })).filter(function (family) {
+        return family.members.some(function (member) { return matchingIds[member.id]; });
+      });
+      function familyPrice(family) {
+        return Math.min.apply(null, family.members.map(function (member) {
+          return Math.min.apply(null, HB.getProductOptions(member).map(function (option) { return option.price; }));
+        }));
+      }
       list.sort(function (a, b) {
+        var aPrice = familyPrice(a), bPrice = familyPrice(b);
         if (state.sort === "name-desc") return b.name.localeCompare(a.name);
-        if (state.sort === "price-asc") return a.price - b.price;
-        if (state.sort === "price-desc") return b.price - a.price;
-        return a.name.localeCompare(b.name) || a.price - b.price;
+        if (state.sort === "price-asc") return aPrice - bPrice;
+        if (state.sort === "price-desc") return bPrice - aPrice;
+        return a.name.localeCompare(b.name) || aPrice - bPrice;
       });
       return list;
     }
     function render() {
       renderSubcategories();
+      renderContext();
       var list = filtered();
       grid.innerHTML = list.map(HB.productCard).join("");
-      grid.hidden = !list.length; empty.hidden = list.length > 0;
-      count.textContent = list.length + (list.length === 1 ? " product" : " products");
+      var showListing = state.cat === "all" || state.subcat !== "all";
+      grid.hidden = !showListing || !list.length;
+      empty.hidden = !showListing || list.length > 0;
+      count.textContent = showListing ? list.length + (list.length === 1 ? " product" : " products") : "";
+      var emptyTitle = empty.querySelector("h2"), emptyMessage = empty.querySelector("p");
+      if (state.subcat !== "all") {
+        var selectedSubcategory = HB.getSubcategory(state.subcat);
+        emptyTitle.textContent = state.q ? "No matching products found" : "No products available yet";
+        emptyMessage.textContent = state.q ? "No products in " + selectedSubcategory.name + " match your search. Try another search or clear the filters." : "There are no active products assigned to " + selectedSubcategory.name + " yet.";
+      } else {
+        emptyTitle.textContent = "No products found";
+        emptyMessage.textContent = "Try a different spelling or clear your filters. Can't find an item? Ask us on WhatsApp.";
+      }
       if (chips) chips.value = state.cat;
       input.value = state.q; sortSel.value = state.sort;
       var p = new URLSearchParams();

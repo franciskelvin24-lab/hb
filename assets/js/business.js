@@ -7,7 +7,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     var form = document.getElementById("business-form"); if (!form) return;
     var picker = document.getElementById("item-picker"), filter = document.getElementById("item-filter"), doneBox = document.getElementById("quote-done");
-    var products = [];
+    var products = [], families = [];
     form.elements.preferredDate.min = new Date().toISOString().slice(0, 10);
     var wanted = new URLSearchParams(window.location.search).get("category");   /* e.g. business-supplies.html?category=Hotel */
     if (wanted && HB.BUSINESS_CATEGORIES.indexOf(wanted) > -1) form.elements.category.value = wanted;
@@ -16,15 +16,28 @@
     HB.data.zones.list().then(function (z) {
       form.elements.area.innerHTML = '<option value="">Select your area…</option>' + z.map(function (x) { return '<option value="' + HB.escapeHtml(x.name) + '">' + HB.escapeHtml(x.name) + "</option>"; }).join("");
     });
-    HB.data.products.list().then(function (list) { products = list.filter(function (p) { return p.stock !== "out_of_stock"; }); drawPicker(""); });
+    HB.data.products.list().then(function (list) {
+      products = list.filter(function (p) { return p.stock !== "out_of_stock"; });
+      families = HB.getProductFamilyGroups(products);
+      drawPicker("");
+    });
     /* picked: ticked products -> quantity. qtys: the quantity last shown for each product, kept when a product is unticked or filtered out. */
     var picked = {}, qtys = {}, choices = {}, summary = document.getElementById("pick-summary");
     function parseQty(v) { var t = String(v).trim(), n = Number(t); return t !== "" && Number.isInteger(n) ? n : NaN; }
     function validQty(n) { return Number.isInteger(n) && n >= 1 && n <= 999; }
+    function familyById(id) { return families.filter(function (family) { return family.id === id; })[0] || null; }
+    function getChoice(family) {
+      var choice = choices[family.id];
+      if (!choice) {
+        var product = HB.defaultProductFamilyMember(family) || family.members[0];
+        choice = choices[family.id] = { productId: product.id, optionId: HB.getProductOption(product, null).id, brand: "", packaging: "" };
+      }
+      return choice;
+    }
     function updateSummary() {
       var ids = Object.keys(picked), total = 0, ok = true;
       ids.forEach(function (id) {
-        var p = HB.getProduct(id), choice = choices[id] || {}, option = p && HB.getProductOption(p, choice.optionId);
+        var choice = choices[id] || {}, p = HB.getProduct(choice.productId), option = p && HB.getProductOption(p, choice.optionId);
         if (!validQty(picked[id])) { ok = false; return; }
         if (option) total += option.price * picked[id];
       });
@@ -32,29 +45,36 @@
         ? ids.length + (ids.length === 1 ? " product" : " products") + " selected · indicative total " + HB.formatNaira(total) + (ok ? "" : " (check the quantities)")
         : "No products selected yet. Tick a product, or change its quantity, to add it.";
     }
-    function rowHtml(p) {
-      var on = picked[p.id] !== undefined, q = on ? picked[p.id] : (qtys[p.id] !== undefined ? qtys[p.id] : 1), nm = HB.escapeHtml(p.name);
-      var selected = choices[p.id] || { optionId: HB.getProductOption(p, null).id, brand: "", packaging: "" };
-      choices[p.id] = selected;
+    function rowHtml(family) {
+      var selected = getChoice(family), p = HB.getProduct(selected.productId) || family.members[0];
+      var on = picked[family.id] !== undefined, q = on ? picked[family.id] : (qtys[family.id] !== undefined ? qtys[family.id] : 1), nm = HB.escapeHtml(family.name);
       var options = HB.getProductOptions(p).map(function (o) {
         return '<option value="' + HB.escapeHtml(o.id) + '"' + (o.id === selected.optionId ? " selected" : "") + ">" + HB.escapeHtml(o.label) + " · " + HB.formatNaira(o.price) + "</option>";
       }).join("");
-      return '<div class="pick-row' + (on ? " is-picked" : "") + '" data-id="' + p.id + '"><label><input type="checkbox" data-id="' + p.id + '"' + (on ? " checked" : "") + "> <span>" + nm + ' <small class="muted">' + HB.escapeHtml(p.unit) + "</small></span></label>" +
+      var allBranded = family.members.length > 0 && family.members.every(function (member) { return !!member.brandId; });
+      var variants = family.members.length > 1 ? '<label>' + (allBranded ? "Brand" : "Brand / variant") + ' <select class="pick-variant" aria-label="' + (allBranded ? "Brand" : "Brand or variant") + ' for ' + nm + '">' + family.members.map(function (member) {
+        return '<option value="' + HB.escapeHtml(member.id) + '"' + (member.id === p.id ? " selected" : "") + ">" + HB.escapeHtml(HB.productVariantLabel(member)) + "</option>";
+      }).join("") + "</select></label>" : (p.brandId ? '<label>Brand <select class="pick-variant" aria-label="Selected brand for ' + nm + '" disabled><option value="' + HB.escapeHtml(p.id) + '" selected>' + HB.escapeHtml(HB.productVariantLabel(p)) + "</option></select></label>" : "");
+      return '<div class="pick-row' + (on ? " is-picked" : "") + '" data-id="' + HB.escapeHtml(family.id) + '"><label><input type="checkbox" data-id="' + HB.escapeHtml(family.id) + '"' + (on ? " checked" : "") + "> <span>" + nm + "</span></label>" +
         '<div class="pick-controls"><div class="qty" role="group" aria-label="Quantity for ' + nm + '"><button type="button" class="qty-btn" data-step="-1" aria-label="Decrease quantity of ' + nm + '">−</button>' +
         '<input type="number" class="qty-input pick-qty" inputmode="numeric" min="1" max="999" step="1" value="' + (isNaN(q) ? "" : q) + '" aria-label="Quantity of ' + nm + '"' + (on && !validQty(q) ? ' aria-invalid="true"' : "") + ">" +
         '<button type="button" class="qty-btn" data-step="1" aria-label="Increase quantity of ' + nm + '">+</button></div><span class="pick-total"></span></div>' +
-        '<div class="field pick-options"><label>Measurement / pack <select class="pick-measure" aria-label="Measurement or pack for ' + nm + '">' + options + '</select></label>' +
-        '<label>Brand <span class="optional">(optional)</span><input class="pick-brand" maxlength="80" value="' + HB.escapeHtml(selected.brand) + '" aria-label="Preferred brand for ' + nm + '"></label>' +
+        '<div class="field pick-options">' + variants + '<label>Measurement / pack <select class="pick-measure" aria-label="Measurement or pack for ' + nm + '">' + options + '</select></label>' +
+        '<label>Preferred brand if not listed <span class="optional">(optional)</span><input class="pick-brand" maxlength="80" value="' + HB.escapeHtml(selected.brand) + '" aria-label="Preferred brand for ' + nm + '"></label>' +
         '<label>Packaging <span class="optional">(optional)</span><input class="pick-packaging" maxlength="120" value="' + HB.escapeHtml(selected.packaging) + '" aria-label="Packaging preference for ' + nm + '"></label></div></div>';
     }
     function drawPicker(q) {
       q = q.toLowerCase();
-      picker.innerHTML = products.filter(function (p) { return !q || (p.name + " " + p.unit).toLowerCase().indexOf(q) > -1; }).map(rowHtml).join("") || '<p class="muted">No matching products.</p>';
+      picker.innerHTML = families.filter(function (family) {
+        return !q || family.name.toLowerCase().indexOf(q) > -1 || family.members.some(function (p) {
+          return (p.name + " " + p.unit + " " + (p.brand || "") + " " + (p.variantName || "")).toLowerCase().indexOf(q) > -1;
+        });
+      }).map(rowHtml).join("") || '<p class="muted">No matching products.</p>';
       updateSummary();
     }
     /* Update one row in place (keeps focus while typing): tick state, line total, summary, error text */
     function syncRow(row) {
-      var id = row.dataset.id, p = HB.getProduct(id), on = picked[id] !== undefined, q = picked[id];
+      var id = row.dataset.id, choice = choices[id] || {}, p = HB.getProduct(choice.productId), on = picked[id] !== undefined, q = picked[id];
       row.classList.toggle("is-picked", on);
       row.querySelector('input[type="checkbox"]').checked = on;
       var option = p && HB.getProductOption(p, (choices[id] || {}).optionId);
@@ -84,6 +104,15 @@
     picker.addEventListener("change", function (e) {
       var row = e.target.closest(".pick-row"); if (!row) return;
       var id = row.dataset.id;
+      if (e.target.classList.contains("pick-variant")) {
+        var family = familyById(id), product = HB.getProduct(e.target.value);
+        if (family && product) {
+          choices[id].productId = product.id;
+          choices[id].optionId = HB.getProductOption(product, null).id;
+          drawPicker(filter.value.trim());
+        }
+        return;
+      }
       if (e.target.classList.contains("pick-measure")) {
         choices[id].optionId = e.target.value;
         syncRow(row);
@@ -120,7 +149,7 @@
       if (first) { first.focus(); return; }
       var items = Object.keys(picked).map(function (id) {
         var choice = choices[id] || {};
-        return { productId: id, optionId: choice.optionId, brand: choice.brand, packaging: choice.packaging, qty: picked[id] };
+        return { productId: choice.productId, optionId: choice.optionId, brand: choice.brand, packaging: choice.packaging, qty: picked[id] };
       });
       draft = {
         customerId: me ? me.id : null, businessName: form.elements.businessName.value.trim(), contact: form.elements.contact.value.trim(), phone: form.elements.phone.value, email: form.elements.email.value.trim(), area: form.elements.area.value,
@@ -129,7 +158,7 @@
       };
       var rows = items.map(function (i) {
         var p = HB.getProduct(i.productId), option = p && HB.getProductOption(p, i.optionId); if (!p || !option) return "";
-        return "<tr><td>" + HB.escapeHtml(p.name) + '<br><small class="muted">' + HB.escapeHtml(option.label) + (i.brand ? " · " + HB.escapeHtml(i.brand) : "") + (i.packaging ? " · " + HB.escapeHtml(i.packaging) : "") + "</small></td><td>" + i.qty + "</td><td>" + money(option.price) + "</td><td>" + money(option.price * i.qty) + "</td></tr>";
+        return "<tr><td>" + HB.escapeHtml(p.name) + '<br><small class="muted">' + HB.escapeHtml([p.brand, p.variantName, option.label, i.brand ? "Preferred: " + i.brand : "", i.packaging].filter(Boolean).join(" · ")) + "</small></td><td>" + i.qty + "</td><td>" + money(option.price) + "</td><td>" + money(option.price * i.qty) + "</td></tr>";
       }).join("");
       var total = items.reduce(function (t, i) { var p = HB.getProduct(i.productId), option = p && HB.getProductOption(p, i.optionId); return t + (option ? option.price * i.qty : 0); }, 0);
       var d = function (k, v) { return "<div><dt>" + k + "</dt><dd>" + HB.escapeHtml(v || "-") + "</dd></div>"; };
@@ -149,8 +178,7 @@
     });
     function show(bq) {
       form.hidden = true; doneBox.hidden = false;
-      var rows = bq.items.map(function (l) { return "<tr><td>" + HB.escapeHtml(l.name) + '<br><small class="muted">' + HB.escapeHtml(l.measurement || l.unit) +
-        (l.brand ? " · " + HB.escapeHtml(l.brand) : "") + (l.packaging ? " · " + HB.escapeHtml(l.packaging) : "") + "</small></td><td>" + l.qty + "</td><td>" + HB.formatNaira(l.unitPrice) + "</td><td>" + HB.formatNaira(l.qty * l.unitPrice) + "</td></tr>"; }).join("");
+      var rows = bq.items.map(function (l) { return "<tr><td>" + HB.escapeHtml(l.name) + '<br><small class="muted">' + HB.escapeHtml([l.brand, l.variantName, l.measurement || l.unit, l.preferredBrand ? "Preferred: " + l.preferredBrand : "", l.packaging].filter(Boolean).join(" · ")) + "</small></td><td>" + l.qty + "</td><td>" + HB.formatNaira(l.unitPrice) + "</td><td>" + HB.formatNaira(l.qty * l.unitPrice) + "</td></tr>"; }).join("");
       document.getElementById("quote-ref").textContent = bq.id;
       document.getElementById("quote-summary").innerHTML = (rows ? '<div class="table-wrap"><table class="table"><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead><tbody>' + rows +
         '</tbody></table></div><p><strong>Indicative items total: ' + HB.formatNaira(bq.indicativeSubtotal) + "</strong> (excluding delivery)</p>" : "<p>No products were selected. We will work from your written requirements.</p>") +
@@ -159,7 +187,9 @@
       var quoteUrl = new URL("quotation.html?token=" + encodeURIComponent(bq.accessToken), window.location.href).href;
       var msg = ["HOME BASKET — BUSINESS QUOTATION REQUEST", "Reference: " + bq.id, "Quotation access (same browser demonstration): " + quoteUrl, "", "Customer type: " + bq.customerType + " customer", "Business: " + bq.businessName, "Category: " + (bq.category || "-"), "Contact: " + bq.contact, "Phone: " + bq.phone, "Email: " + (bq.email || "-"), "Delivery area: " + bq.area, "Delivery address: " + (bq.deliveryAddress || "-"), "Preferred delivery date: " + (bq.preferredDate || "Flexible"), "Frequency: " + bq.frequency, "",
         "Requirements: " + (bq.requirements || "See items"), "", bq.items.length ? "ITEMS\n" + bq.items.map(function (l, i) {
-          return (i + 1) + ". " + l.name + " (" + (l.measurement || l.unit) + ")" + (l.brand ? " · brand: " + l.brand : "") + (l.packaging ? " · packaging: " + l.packaging : "") + " × " + l.qty;
+          return (i + 1) + ". " + l.name + " (" + (l.measurement || l.unit) + ")" + (l.brand ? " · brand: " + l.brand : "") +
+            (l.variantName ? " · variant: " + l.variantName : "") + (l.preferredBrand ? " · preferred brand: " + l.preferredBrand : "") +
+            (l.packaging ? " · packaging: " + l.packaging : "") + " × " + l.qty;
         }).join("\n") : "", "",
         "Additional instructions: " + (bq.notes || "None"), "", "This is a quotation request. Please check availability and confirm my quotation."].join("\n");
       document.getElementById("quote-link").href = quoteUrl;
@@ -177,16 +207,20 @@
     function openRequest(b) {
       var items = safeList(b.items).map(function (line) {
         return "<li><strong>" + esc(line.name) + "</strong> · " + line.qty + " × " + esc(line.measurement || line.unit || "") +
-          (line.brand ? " · " + esc(line.brand) : "") + (line.packaging ? " · " + esc(line.packaging) : "") + "</li>";
+          (line.brand ? " · " + esc(line.brand) : "") + (line.variantName ? " · " + esc(line.variantName) : "") +
+          (line.preferredBrand ? " · preferred: " + esc(line.preferredBrand) : "") + (line.packaging ? " · " + esc(line.packaging) : "") + "</li>";
       }).join("") || "<li>Written requirements only.</li>";
       var url = b.accessToken ? accessUrl(b) : "";
-      var contactActions = url ? '<p><a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="' + esc(url) + '">Open customer access link</a> <button type="button" class="btn btn-primary btn-sm" data-modal-prepare="' + esc(b.id) + '">Prepare quotation</button></p>' : "";
+      var contactActions = url ? '<p><a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="' + esc(url) + '">Open customer access link</a></p>' : "";
       HB.modal({ title: "Request " + b.id, wide: true, body:
         '<p>' + HB.badge(b.status) + " " + HB.badge((b.customerType || "Guest") + " Customer") + (b.sample ? " " + HB.badge("Sample record") : "") + "</p>" +
         '<dl class="review-list"><div><dt>Business</dt><dd>' + esc(b.businessName || "-") + "</dd></div><div><dt>Contact</dt><dd>" + esc(b.contact || "-") + "</dd></div><div><dt>Phone</dt><dd>" + esc(b.phone || "-") + "</dd></div><div><dt>Email</dt><dd>" + esc(b.email || "-") + "</dd></div><div><dt>Delivery location</dt><dd>" + esc(b.area || "-") + " · " + esc(b.deliveryAddress || "-") + "</dd></div><div><dt>Submitted</dt><dd>" + HB.formatDateTime(b.createdAt) + "</dd></div><div><dt>Requirements</dt><dd>" + esc(b.requirements || "-") + "</dd></div><div><dt>Instructions</dt><dd>" + esc(b.notes || "-") + "</dd></div></dl>" +
         "<h3>Requested products</h3><ul>" + items + "</ul>" + contactActions +
         '<div class="btn-row"><button type="button" class="btn btn-outline" data-modal-review="' + esc(b.id) + '">Mark under review</button><button type="button" class="btn btn-outline" data-modal-clarify="' + esc(b.id) + '">Request clarification</button><button type="button" class="btn btn-danger" data-modal-decline="' + esc(b.id) + '">Decline request</button></div>',
-        actions: [{ label: "Close", cls: "btn-outline" }] });
+        actions: [
+          { label: "Close", cls: "btn-outline" },
+          { label: "Prepare quotation", cls: "btn-primary", onClick: function () { prepareQuotation(b); } }
+        ] });
     }
     function prepareQuotation(b) {
       var lines = safeList(b.items);

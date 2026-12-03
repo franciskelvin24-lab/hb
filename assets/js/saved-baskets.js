@@ -15,15 +15,23 @@
   var esc = function (s) { return HB.escapeHtml(s); };
 
   /* ---------- availability + totals (always from CURRENT catalogue prices) ---------- */
-  function status(productId) {
+  function status(productId, brandId) {
     var p = HB.getProduct(productId);
-    if (!p || !p.active) return { ok: false, label: "No longer available" };
+    if (!p || !HB.isProductActive(p) || (brandId !== undefined && String(brandId || "") !== String(p.brandId || ""))) return { ok: false, label: "No longer available" };
     if (p.stock === "out_of_stock") return { ok: false, label: "Currently out of stock", product: p };
     return { ok: true, product: p };
   }
+  function optionFor(item, product) { return HB.getProductOption(product, item.optionId || null); }
+  function itemKey(item) { return item.key || HB.makeCartItemKey(item.productId || item.id, item.optionId || "default"); }
+  function itemLabel(product, option) {
+    return [product.brand, product.variantName, option && option.label || product.unit].filter(Boolean).join(" · ");
+  }
   function summarise(b) {
     var total = 0, unavailable = 0;
-    b.items.forEach(function (i) { var s = status(i.id); if (s.ok) total += s.product.price * i.qty; else unavailable++; });
+    b.items.forEach(function (i) {
+      var s = status(i.productId || i.id, i.brandId), option = s.ok && optionFor(i, s.product);
+      if (s.ok && option) total += option.price * i.qty; else unavailable++;
+    });
     return { total: total, unavailable: unavailable };
   }
 
@@ -107,15 +115,15 @@
     function detailView(id) {
       return repo().get(id).then(function (b) {
         if (!b) { openId = null; history.replaceState(null, "", location.pathname); return listView(); }
-        b.items.forEach(function (i) { if (selected[i.id] === undefined) selected[i.id] = status(i.id).ok; });
+        b.items.forEach(function (i) { var key = itemKey(i); if (selected[key] === undefined) selected[key] = status(i.productId || i.id, i.brandId).ok; });
         var rows = b.items.map(function (i) {
-          var s = status(i.id), p = s.product, nm = p ? esc(p.name) : "Unavailable product";
-          if (!s.ok) return '<li class="restock-row is-unavailable" data-pid="' + esc(i.id) + '"><div class="cart-thumb">' + (p ? HB.imgTag(p) : '<div class="thumb-empty" aria-hidden="true">🛒</div>') + "</div><div><h3>" + nm + "</h3><p>" + HB.badge("Unavailable") + ' <span class="muted">' + esc(s.label) + '</span></p></div><div class="restock-actions"><button type="button" class="link-btn" data-act="remove-item">' + HB.icons.trash + " Remove</button></div></li>";
-          return '<li class="restock-row" data-pid="' + esc(i.id) + '"><label class="restock-check"><input type="checkbox" data-act="toggle"' + (selected[i.id] ? " checked" : "") + ' aria-label="Include ' + nm + '"></label><div class="cart-thumb">' + HB.imgTag(p) + "</div><div><h3>" + nm + '</h3><p class="muted">' + esc(p.unit) + " · " + HB.formatNaira(p.price) + ' today</p><div class="qty" role="group" aria-label="Quantity for ' + nm + '"><button type="button" class="qty-btn" data-act="dec" aria-label="Decrease quantity">−</button><input class="qty-input" type="number" inputmode="numeric" min="1" max="' + MAX + '" value="' + i.qty + '" aria-label="Quantity of ' + nm + '"><button type="button" class="qty-btn" data-act="inc" aria-label="Increase quantity">+</button></div></div><div class="restock-actions"><strong>' + HB.formatNaira(p.price * i.qty) + '</strong><button type="button" class="link-btn" data-act="remove-item">' + HB.icons.trash + " Remove</button></div></li>";
+          var productId = i.productId || i.id, key = itemKey(i), s = status(productId, i.brandId), p = s.product, nm = p ? esc(p.name) : "Unavailable product", option = p && optionFor(i, p);
+          if (!s.ok) return '<li class="restock-row is-unavailable" data-pid="' + esc(productId) + '" data-item-key="' + esc(key) + '"><div class="cart-thumb">' + (p ? HB.imgTag(p) : '<div class="thumb-empty" aria-hidden="true">🛒</div>') + "</div><div><h3>" + nm + "</h3><p>" + HB.badge("Unavailable") + ' <span class="muted">' + esc(s.label) + '</span></p></div><div class="restock-actions"><button type="button" class="link-btn" data-act="remove-item">' + HB.icons.trash + " Remove</button></div></li>";
+          return '<li class="restock-row" data-pid="' + esc(productId) + '" data-item-key="' + esc(key) + '"><label class="restock-check"><input type="checkbox" data-act="toggle"' + (selected[key] ? " checked" : "") + ' aria-label="Include ' + nm + '"></label><div class="cart-thumb">' + HB.imgTag(p) + "</div><div><h3>" + nm + '</h3><p class="muted">' + esc(itemLabel(p, option)) + " · " + HB.formatNaira(option.price) + ' today</p><div class="qty" role="group" aria-label="Quantity for ' + nm + '"><button type="button" class="qty-btn" data-act="dec" aria-label="Decrease quantity">−</button><input class="qty-input" type="number" inputmode="numeric" min="1" max="' + MAX + '" value="' + i.qty + '" aria-label="Quantity of ' + nm + '"><button type="button" class="qty-btn" data-act="inc" aria-label="Increase quantity">+</button></div></div><div class="restock-actions"><strong>' + HB.formatNaira(option.price * i.qty) + '</strong><button type="button" class="link-btn" data-act="remove-item">' + HB.icons.trash + " Remove</button></div></li>";
         }).join("");
-        var chosen = b.items.filter(function (i) { return selected[i.id] && status(i.id).ok; });
-        var sub = chosen.reduce(function (t, i) { return t + status(i.id).product.price * i.qty; }, 0);
-        var availAll = b.items.filter(function (i) { return status(i.id).ok; });
+        var chosen = b.items.filter(function (i) { return selected[itemKey(i)] && status(i.productId || i.id, i.brandId).ok; });
+        var sub = chosen.reduce(function (t, i) { var p = status(i.productId || i.id, i.brandId).product, option = optionFor(i, p); return t + (option ? option.price * i.qty : 0); }, 0);
+        var availAll = b.items.filter(function (i) { return status(i.productId || i.id, i.brandId).ok; });
         root.innerHTML = '<a href="saved-baskets.html" class="back-link">← All saved baskets</a><div class="row-between"><h2>' + esc(b.name) + '</h2><div class="btn-row"><button type="button" class="btn btn-ghost btn-sm" data-act="rename">Rename</button><button type="button" class="btn btn-ghost btn-sm" data-act="delete">Delete</button></div></div>' + banner +
           (b.items.length ? '<ul class="restock-list">' + rows + "</ul>" : '<div class="empty-state"><h2>This basket is empty</h2><p>Every item was removed. You can delete it or save a new basket from your cart.</p></div>') +
           '<div class="summary-card restock-summary"><dl class="summary-rows"><div><dt>Selected items</dt><dd>' + chosen.length + '</dd></div><div class="total"><dt>Selected subtotal (today\'s prices)</dt><dd>' + HB.formatNaira(sub) + '</dd></div></dl><div class="btn-row"><button type="button" class="btn btn-primary" data-act="add-selected"' + (chosen.length ? "" : " disabled") + '>Add selected to cart</button><button type="button" class="btn btn-outline" data-act="add-all"' + (availAll.length ? "" : " disabled") + ">Add all available to cart</button></div>" +
@@ -143,16 +151,16 @@
         });
       } else if (act === "inc" || act === "dec") {
         var q = (parseInt(row.querySelector(".qty-input").value, 10) || 1) + (act === "inc" ? 1 : -1);
-        repo().setQty(openId, row.dataset.pid, Math.max(1, Math.min(MAX, q))).then(draw);
+        repo().setQty(openId, row.dataset.itemKey, Math.max(1, Math.min(MAX, q))).then(draw);
       } else if (act === "remove-item") {
-        var pid = row.dataset.pid;
-        repo().removeItem(openId, pid).then(function () { delete selected[pid]; HB.toast("Item removed from this basket."); return draw(); });
+        var itemKeyToRemove = row.dataset.itemKey;
+        repo().removeItem(openId, itemKeyToRemove).then(function () { delete selected[itemKeyToRemove]; HB.toast("Item removed from this basket."); return draw(); });
       } else if (act === "add-selected" || act === "add-all") {
         repo().get(openId).then(function (bk) {
           if (!bk) return;
-          var pick = bk.items.filter(function (i) { return status(i.id).ok && (act === "add-all" || selected[i.id]); });
+          var pick = bk.items.filter(function (i) { return status(i.productId || i.id, i.brandId).ok && (act === "add-all" || selected[itemKey(i)]); });
           if (!pick.length) { HB.toast("Select at least one available item.", "error"); return; }
-          pick.forEach(function (i) { HB.Cart.add(i.id, i.qty); });   /* merges with existing cart lines */
+          pick.forEach(function (i) { HB.Cart.add(i.productId || i.id, i.qty, i.optionId); });
           var skipped = bk.items.length - pick.length;
           banner = '<div class="alert alert-success" role="status"><strong>' + pick.length + (pick.length === 1 ? " item" : " items") + " added to your basket.</strong> " + (skipped && act === "add-all" ? skipped + " unavailable " + (skipped === 1 ? "item was" : "items were") + " skipped. " : "") + '<a href="cart.html">View basket</a></div>';
           return draw().then(function () { window.scrollTo(0, 0); });
@@ -161,8 +169,8 @@
     });
     root.addEventListener("change", function (e) {
       var row = e.target.closest(".restock-row"); if (!row) return;
-      if (e.target.dataset.act === "toggle") { selected[row.dataset.pid] = e.target.checked; draw(); }
-      else if (e.target.classList.contains("qty-input")) repo().setQty(openId, row.dataset.pid, e.target.value).then(draw);
+      if (e.target.dataset.act === "toggle") { selected[row.dataset.itemKey] = e.target.checked; draw(); }
+      else if (e.target.classList.contains("qty-input")) repo().setQty(openId, row.dataset.itemKey, e.target.value).then(draw);
     });
     function route() { openId = (location.hash || "").slice(1) || null; draw(); }
     window.addEventListener("popstate", route);

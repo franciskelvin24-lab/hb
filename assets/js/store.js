@@ -31,6 +31,18 @@
   function fail(m) { throw new Error(m); }
   function nextId(k) { S.counters[k] = (S.counters[k] || 0) + 1; return S.counters[k]; }
   function byId(arr, id, key) { key = key || "id"; for (var i = 0; i < arr.length; i++) if (arr[i][key] === id) return arr[i]; return null; }
+  function getOrCreateBrand(name) {
+    var normalized = String(name || "").trim();
+    if (!normalized) return null;
+    var existing = S.brands.filter(function (brand) { return brand.name.toLowerCase() === normalized.toLowerCase(); })[0];
+    if (existing) return existing;
+    var base = normalized.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "brand";
+    var id = base, n = 2;
+    while (byId(S.brands, id)) id = base + "-" + (n++);
+    var brand = { id: id, name: normalized.slice(0, 80), image: "", active: true, productIds: [] };
+    S.brands.push(brand);
+    return brand;
+  }
   function dateStr(daysAhead) { var d = new Date(Date.now() + daysAhead * 86400000); return d.toISOString().slice(0, 10); }
   function sum(arr, fn) { return arr.reduce(function (s, x) { return s + fn(x); }, 0); }
   function stageIdx(s) { return HB.ORDER_STAGES.indexOf(s); }
@@ -88,6 +100,114 @@
           if (!item.packaging) item.packaging = "";
         });
       });
+      var brandsChanged = !Array.isArray(S.brands);
+      if (brandsChanged) S.brands = [];
+      S.brands.forEach(function (brand) {
+        if (typeof brand.active !== "boolean") { brand.active = true; brandsChanged = true; }
+        if (typeof brand.image !== "string") { brand.image = ""; brandsChanged = true; }
+        if (!Array.isArray(brand.productIds)) { brand.productIds = []; brandsChanged = true; }
+      });
+      S.products.forEach(function (product) {
+        var brand = product.brandId ? byId(S.brands, product.brandId) : null;
+        if (!brand && product.brand) {
+          brand = getOrCreateBrand(product.brand);
+          product.brandId = brand.id;
+          brandsChanged = true;
+        } else if (!brand && product.brandId) {
+          product.brandId = "";
+          brandsChanged = true;
+        }
+        if (brand) {
+          product.brand = brand.name;
+          var rootId = product.parentProductId || product.id;
+          if (brand.productIds.indexOf(rootId) < 0) {
+            brand.productIds.push(rootId);
+            brandsChanged = true;
+          }
+        }
+      });
+      var optionIdentityChanged = false;
+      function backfillOptionId(product, line) {
+        if (!product || !line || line.optionId) return;
+        var options = Array.isArray(product.options) && product.options.length ? product.options : [{ id: "default", label: product.unit || "Standard" }];
+        var label = String(line.measurement || line.unit || "");
+        var match = options.filter(function (option) { return option.id === label || option.label === label || option.unit === label; })[0];
+        if (!match && options.length === 1) match = options[0];
+        if (match) { line.optionId = match.id; optionIdentityChanged = true; }
+      }
+      function backfillBrandId(product, line) {
+        if (product && line && line.brandId === undefined && String(line.brand || "") === String(product.brand || "")) {
+          line.brandId = product.brandId || "";
+          optionIdentityChanged = true;
+        }
+      }
+      (S.orders || []).forEach(function (order) {
+        (order.lines || []).forEach(function (line) {
+          var product = byId(S.products, line.productId);
+          backfillOptionId(product, line);
+          backfillBrandId(product, line);
+        });
+      });
+      (S.businessQuotes || []).forEach(function (businessQuote) {
+        (businessQuote.items || []).forEach(function (line) {
+          var product = byId(S.products, line.productId);
+          backfillOptionId(product, line);
+          backfillBrandId(product, line);
+        });
+        (businessQuote.quotations || []).forEach(function (quotation) {
+          (quotation.lines || []).forEach(function (line) {
+            var requested = byId(businessQuote.items || [], line.productId, "productId");
+            if (!line.optionId && requested && requested.optionId) { line.optionId = requested.optionId; optionIdentityChanged = true; }
+            if (line.brandId === undefined && requested && requested.brandId !== undefined) { line.brandId = requested.brandId; optionIdentityChanged = true; }
+          });
+        });
+      });
+      (S.quotations || []).forEach(function (quotation) {
+        var order = byId(S.orders || [], quotation.orderRef, "ref");
+        (quotation.lines || []).forEach(function (line) {
+          var base = order && byId(order.lines || [], line.productId, "productId");
+          if (!line.optionId && base && base.optionId) { line.optionId = base.optionId; optionIdentityChanged = true; }
+          if (line.brandId === undefined && base && base.brandId !== undefined) { line.brandId = base.brandId; optionIdentityChanged = true; }
+        });
+      });
+      if (brandsChanged || optionIdentityChanged) persist();
+      if (S.productVariantVersion !== 1) {
+        S.products.forEach(function (product) {
+          var original = byId(window.HB_PRODUCTS, product.id);
+          if (original) {
+            product.parentProductId = original.parentProductId || "";
+            product.duplicateOf = original.duplicateOf || "";
+            if (!product.familyName) product.familyName = original.familyName || "";
+            if (!product.catalogueReview) product.catalogueReview = original.catalogueReview || "";
+          } else {
+            if (!product.parentProductId) product.parentProductId = "";
+            if (!product.duplicateOf) product.duplicateOf = "";
+          }
+        });
+        S.productVariantVersion = 1;
+        persist();
+      }
+      if (S.catalogueCategoryVersion !== 1) {
+        S.products.forEach(function (product) {
+          var original = byId(window.HB_PRODUCTS, product.id);
+          if (original) {
+            if (window.HB_PRODUCT_CATEGORY_OVERRIDES && Object.prototype.hasOwnProperty.call(window.HB_PRODUCT_CATEGORY_OVERRIDES, product.id)) product.category = original.category;
+            var originalSubcategory = HB.productSubcategory(original);
+            if (originalSubcategory && product.category === original.category) {
+              product.subcategory = originalSubcategory;
+              product.needsSubcategoryReview = false;
+            } else {
+              product.subcategory = "";
+              product.needsSubcategoryReview = true;
+            }
+          } else if (!HB.productSubcategory(product)) {
+            product.subcategory = "";
+            product.needsSubcategoryReview = true;
+          }
+        });
+        S.catalogueCategoryVersion = 1;
+        persist();
+      }
     } else { seed(); persist(); }
     return S;
   }
@@ -101,7 +221,14 @@
   }
   /* Sync read helpers used by customer UI (cart, product cards) */
   HB.getProduct = function (id) { return byId(ensure().products, id); };
-  HB.activeProducts = function () { return ensure().products.filter(function (p) { return p.active; }); };
+  HB.getBrand = function (id) { return byId(ensure().brands, id); };
+  HB.isProductActive = function (product) {
+    if (!product || !product.active || product.duplicateOf) return false;
+    if (!product.brandId) return true;
+    var brand = byId(ensure().brands, product.brandId);
+    return !!brand && brand.active !== false && Array.isArray(brand.productIds) && brand.productIds.indexOf(product.parentProductId || product.id) > -1;
+  };
+  HB.activeProducts = function () { return ensure().products.filter(HB.isProductActive); };
   HB.getCategory = function (id) { return byId(window.HB_CATEGORIES, id); };
 
   /* ---------- timeline ---------- */
@@ -281,14 +408,18 @@
     var lines = p.lines.map(function (l) {
       var pr = byId(S.products, l.productId);
       var qty = Math.floor(Number(l.qty));
-      if (!pr || !pr.active) fail("A product in your basket is no longer available.");
+      if (!HB.isProductActive(pr)) fail("A product in your basket is no longer available.");
+      if (l.brandId !== undefined && String(l.brandId || "") !== String(pr.brandId || "")) fail("The selected brand has changed. Refresh your basket before continuing.");
       if (!(qty >= 1 && qty <= CFG.MAX_QTY)) fail("Quantity must be between 1 and " + CFG.MAX_QTY + ".");
       if (pr.stock === "out_of_stock") fail(pr.name + " is currently unavailable .");
       var option = HB.getProductOption(pr, l.optionId || null);
+      if (!option) fail("A package option in your basket is no longer available.");
       var unitPrice = Number(l.unitPrice != null ? l.unitPrice : option.price);
       var unitLabel = String(l.unit || (option && option.label) || pr.unit || "Standard");
-      return { productId: pr.id, name: pr.name, unit: unitLabel, measurement: String(l.measurement || unitLabel),
-        packaging: String(l.packaging || "").slice(0, 120), brand: String(l.brand || "").slice(0, 80), qty: qty, unitPrice: unitPrice };
+      return { productId: pr.id, brandId: pr.brandId || "", optionId: option.id, name: pr.name, brand: String(pr.brand || l.brand || "").slice(0, 80),
+        preferredBrand: String(l.preferredBrand || "").slice(0, 80), variantName: String(pr.variantName || l.variantName || "").slice(0, 100),
+        unit: unitLabel, measurement: String(l.measurement || unitLabel),
+        packaging: String(l.packaging || "").slice(0, 120), qty: qty, unitPrice: unitPrice };
     });
     var subtotal = sum(lines, function (l) { return l.qty * l.unitPrice; });
     var order = { ref: CFG.ORDER_PREFIX + "-" + nextId("order"), accessToken: secureToken(), createdAt: stamp(), updatedAt: stamp(), sample: !!p.sample, customerId: typeof p.customerId === "string" ? p.customerId : null,
@@ -312,6 +443,13 @@
   }
   function customerView(o) {
     var q = o.quotationId ? byId(S.quotations, o.quotationId) : null;
+    if (!q && o.businessQuoteId) {
+      var businessQuote = byId(S.businessQuotes, o.businessQuoteId);
+      var businessQuotation = businessQuote && businessQuote.currentQuotationId ? byId(businessQuote.quotations, businessQuote.currentQuotationId) : null;
+      if (businessQuotation) q = { id: businessQuotation.id, status: businessQuotation.status, lines: businessQuotation.lines,
+        deliveryFee: businessQuotation.deliveryFee, subtotal: businessQuotation.subtotal, total: businessQuotation.total,
+        originalTotal: businessQuote.indicativeSubtotal, expiresAt: businessQuotation.expiresAt, requiresApproval: true };
+    }
     var d = o.deliveryId ? byId(S.deliveries, o.deliveryId) : null;
     return { ref: o.ref, accessToken: o.accessToken || "", sample: !!o.sample, createdAt: o.createdAt, status: o.status, delayed: o.delayed, delayNote: o.delayNote,
       customer: { name: o.customer.name, area: o.customer.area, address: o.customer.address },
@@ -323,7 +461,7 @@
   }
 
   /* ---------- quotations ---------- */
-  function lineSig(lines) { return lines.map(function (l) { return l.productId + ":" + l.qty + ":" + l.unitPrice; }).join("|"); }
+  function lineSig(lines) { return lines.map(function (l) { return l.productId + ":" + (l.brandId || "") + ":" + (l.optionId || "") + ":" + (l.unit || "") + ":" + l.qty + ":" + l.unitPrice; }).join("|"); }
   function quoteCreate(order, o) {
     o = o || {};
     if (order.status === "Cancelled" || order.status === "Delivered") fail("This order is closed.");
@@ -334,7 +472,8 @@
       var qty = Math.floor(Number(l.qty)), price = Number(l.unitPrice != null ? l.unitPrice : base.unitPrice);
       if (!(qty >= 1)) fail("Quantity must be at least 1.");
       if (!(price >= 0)) fail("Price must be zero or more.");
-      return { productId: l.productId, name: base.name, unit: base.unit, qty: qty, unitPrice: price, note: String(l.note || "").slice(0, 120) };
+      return { productId: l.productId, brandId: base.brandId || "", optionId: base.optionId || "", name: base.name, brand: base.brand || "", variantName: base.variantName || "",
+        measurement: base.measurement || base.unit, unit: base.unit, packaging: base.packaging || "", qty: qty, unitPrice: price, note: String(l.note || "").slice(0, 120) };
     });
     if (!lines.length) fail("A quotation needs at least one item.");
     var fee = (o.deliveryFee !== undefined && o.deliveryFee !== null && o.deliveryFee !== "") ? Number(o.deliveryFee) : (order.deliveryFeeEst || 0);
@@ -391,8 +530,9 @@
   /* ---------- seed ---------- */
   function seed() {
     T = null;
-    S = { v: 2, createdAt: new Date().toISOString(), counters: { order: 1000, sr: 2000, quote: 4000, delivery: 5000, notif: 6000, bq: 3000, supplierApp: 7000 },
+    S = { v: 2, catalogueCategoryVersion: 1, productVariantVersion: 1, createdAt: new Date().toISOString(), counters: { order: 1000, sr: 2000, quote: 4000, delivery: 5000, notif: 6000, bq: 3000, supplierApp: 7000 },
       products: clone(window.HB_PRODUCTS).map(function (p) { p.active = true; return p; }),
+      brands: [],
       suppliers: clone(D.suppliers), partners: clone(D.partners), zones: clone(D.zones),
       supplierProducts: [], preferred: {}, supplierApplications: [], orders: [], sourcing: [], notifications: [], quotations: [], deliveries: [], businessQuotes: [], payments: [] };
     S.suppliers.forEach(function (s, si) {
@@ -489,7 +629,11 @@
 
   var api = (HB.api = {});
 
-  api.getProducts = rd(function (opts) { return S.products.filter(function (p) { return (opts && opts.includeInactive) || p.active; }); });
+  api.getProducts = rd(function (opts) {
+    return S.products.filter(function (p) {
+      return ((opts && opts.includeInactive) || HB.isProductActive(p)) && ((opts && opts.includeCatalogueReview) || !p.duplicateOf);
+    });
+  });
   api.getZones = rd(function () { return S.zones; });
   api.getSnapshot = rd(function () { return S; });
 
@@ -737,11 +881,13 @@
     if (preferredDate && !(/^\d{4}-\d{2}-\d{2}$/.test(preferredDate) && preferredDate >= dateStr(0))) fail("Choose a delivery date that is today or later.");
     var items = (p.items || []).map(function (i) {
       var pr = byId(S.products, i.productId), q = Number(i.qty);
-      if (!pr || !(Number.isInteger(q) && q >= 1 && q <= 999)) fail("Quantities must be whole numbers from 1 to 999.");
+      if (!HB.isProductActive(pr) || !(Number.isInteger(q) && q >= 1 && q <= 999)) fail("A selected product is no longer available or has an invalid quantity.");
       var option = HB.getProductOption(pr, i.optionId || null);
       if (!option) fail("Choose a valid measurement for " + pr.name + ".");
-      return { productId: pr.id, name: pr.name, category: pr.category, subcategory: HB.productSubcategory(pr),
-        brand: String(i.brand || "").trim().slice(0, 80), optionId: option.id, measurement: option.label,
+      return { productId: pr.id, brandId: pr.brandId || "", name: pr.name, category: pr.category, subcategory: HB.productSubcategory(pr),
+        brand: String(pr.brand || "").trim().slice(0, 80), preferredBrand: String(i.brand || "").trim().slice(0, 80),
+        variantName: String(pr.variantName || "").slice(0, 100),
+        optionId: option.id, measurement: option.label,
         packaging: String(i.packaging || "").trim().slice(0, 120), unit: option.label, qty: q, unitPrice: option.price };
     });
     var email = String(p.email || "").trim().toLowerCase();
@@ -783,8 +929,9 @@
       var requested = byId(b.items, line.productId, "productId"), price = Number(line.unitPrice);
       if (!requested) fail("A quoted product was not in the original request.");
       if (!(price >= 0) || !isFinite(price)) fail("Enter a valid HomeBasket selling price.");
-      return { productId: requested.productId, name: requested.name, category: requested.category, subcategory: requested.subcategory,
-        brand: requested.brand, unit: requested.measurement || requested.unit, measurement: requested.measurement || requested.unit,
+      return { productId: requested.productId, brandId: requested.brandId || "", optionId: requested.optionId, name: requested.name, category: requested.category, subcategory: requested.subcategory,
+        brand: requested.brand, preferredBrand: requested.preferredBrand, variantName: requested.variantName,
+        unit: requested.measurement || requested.unit, measurement: requested.measurement || requested.unit,
         packaging: requested.packaging, qty: requested.qty, unitPrice: price, note: String(line.note || "").trim().slice(0, 120) };
     });
     if (!lines.length) fail("A quotation needs at least one product.");
@@ -864,6 +1011,11 @@
     var q = b.currentQuotationId ? byId(b.quotations, b.currentQuotationId) : null;
     if (!q || q.status !== "Approved") fail("Approve the quotation before payment.");
     if (b.orderRef) fail("This quotation has already been paid.");
+    if (simulatedSuccess) q.lines.forEach(function (line) {
+      var product = byId(S.products, line.productId);
+      if (!HB.isProductActive(product) || String(line.brandId || "") !== String(product.brandId || "")) fail("A selected product or brand has changed. Request an updated quotation before paying.");
+      if (product.stock === "out_of_stock" || !HB.getProductOption(product, line.optionId || null)) fail("A selected package is no longer available. Request an updated quotation before paying.");
+    });
     var payment = { id: "PAY-" + nextId("payment"), quotationId: q.id, status: simulatedSuccess ? "Payment Successful (simulated)" : "Payment Failed (simulated)",
       amount: q.total, currency: "NGN", createdAt: stamp(), simulated: true };
     b.payments.push(payment);
@@ -872,7 +1024,10 @@
     var zone = S.zones.filter(function (z) { return z.name === b.area; })[0] || S.zones.filter(function (z) { return z.id === "z-other"; })[0];
     if (!zone) fail("No delivery area is available for this quotation.");
     var order = createOrderInternal({ deferSourcing: true, customerId: b.customerId, customer: { name: b.contact, phone: b.phone, address: b.deliveryAddress, instructions: b.notes },
-      zoneId: zone.id, deliveryOption: "standard", lines: q.lines.map(function (line) { return { productId: line.productId, qty: line.qty, unit: line.unit, unitPrice: line.unitPrice }; }) });
+      zoneId: zone.id, deliveryOption: "standard", lines: q.lines.map(function (line) {
+        return { productId: line.productId, brandId: line.brandId || "", optionId: line.optionId, qty: line.qty, unit: line.unit, unitPrice: line.unitPrice,
+          brand: line.brand, preferredBrand: line.preferredBrand, variantName: line.variantName, packaging: line.packaging };
+      }) });
     order.accessToken = b.accessToken;
     order.businessQuoteId = b.id; order.businessQuotationId = q.id;
     order.paymentStatus = payment.status; order.confirmedTotal = q.total; order.confirmedLines = clone(q.lines);
@@ -921,20 +1076,115 @@
     return { payment: payment, order: { ref: order.ref, status: order.status } };
   });
 
+  api.saveBrand = mut(function (input) {
+    input = input || {};
+    var name = String(input.name || "").trim();
+    if (!name || name.length > 80) fail("Enter a brand name up to 80 characters.");
+    var rec = input.id ? byId(S.brands, input.id) : null;
+    if (input.id && !rec) fail("Brand not found.");
+    if (S.brands.some(function (brand) { return brand.id !== (rec && rec.id) && brand.name.toLowerCase() === name.toLowerCase(); })) fail("A brand with that name already exists.");
+    var productIds = Array.isArray(input.productIds) ? input.productIds.map(function (id) { return String(id || "").trim(); }).filter(Boolean) : [];
+    productIds = productIds.filter(function (id, index) { return productIds.indexOf(id) === index; });
+    if (!productIds.length) fail("Associate the brand with at least one parent product.");
+    productIds.forEach(function (id) {
+      var product = byId(S.products, id);
+      if (!product || product.parentProductId || product.duplicateOf || !HB.getCategory(product.category) ||
+        !HB.getSubcategory(product.subcategory) || HB.getSubcategory(product.subcategory).category !== product.category) {
+        fail("Choose an existing parent product with a verified category and subcategory.");
+      }
+    });
+    if (rec && S.products.some(function (product) {
+      return product.brandId === rec.id && productIds.indexOf(product.parentProductId || product.id) < 0;
+    })) fail("Reassign this brand's product variants before removing their parent product.");
+    var image = String(input.image || "").trim();
+    if (image && (image.length > 1400000 ||
+      (!/^data:image\/(?:jpeg|png|gif|webp);base64,/i.test(image) &&
+       (!/^assets\/images\/[A-Za-z0-9._/-]+\.(?:jpe?g|png|gif|webp)$/i.test(image) || image.indexOf("..") > -1)))) {
+      fail("Use a JPG, PNG, GIF or WebP brand image no larger than 1 MB.");
+    }
+    if (!rec) {
+      var base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "brand";
+      var id = base, n = 2;
+      while (byId(S.brands, id)) id = base + "-" + (n++);
+      rec = { id: id };
+      S.brands.push(rec);
+    }
+    rec.name = name;
+    rec.image = image;
+    rec.active = input.active !== false;
+    rec.productIds = productIds;
+    S.products.forEach(function (product) { if (product.brandId === rec.id) product.brand = rec.name; });
+    return rec;
+  });
+
   api.saveProduct = mut(function (p) {
     if (String(p.name || "").trim().length < 2) fail("Product name is required.");
     if (!byId(window.HB_CATEGORIES, p.category)) fail("Choose a category.");
+    var subcategory = p.subcategory ? HB.getSubcategory(p.subcategory) : null;
+    if (p.subcategory && (!subcategory || subcategory.category !== p.category)) fail("Choose a subcategory belonging to the selected category.");
+    if (!p.subcategory && !p.needsSubcategoryReview) fail("Choose a subcategory or mark this product for admin review.");
     var price = Number(p.price); if (!(price > 0)) fail("Selling price must be greater than zero.");
     if (!String(p.unit || "").trim()) fail("Unit is required.");
     if (!has(["in_stock", "low_stock", "out_of_stock"], p.stock)) fail("Invalid availability.");
     var rec = p.id ? byId(S.products, p.id) : null;
     if (p.id && !rec) fail("Product not found.");
+    var parentProductId = String(p.parentProductId || "").trim();
+    var parentProduct = parentProductId ? byId(S.products, parentProductId) : null;
+    if (parentProductId && (!parentProduct || parentProduct.id === (rec && rec.id) || parentProduct.parentProductId)) fail("Choose a top-level parent product.");
+    if (parentProduct && (parentProduct.category !== p.category || parentProduct.subcategory !== (p.subcategory || ""))) fail("A variant must belong to the same category and subcategory as its parent.");
+    var duplicateOf = String(p.duplicateOf || "").trim();
+    if (duplicateOf && (!parentProduct || duplicateOf !== parentProductId)) fail("A hidden duplicate must point to its selected parent product.");
+    if (rec && parentProductId && S.products.some(function (product) { return product.parentProductId === rec.id; })) fail("A product family with variants cannot become a variant itself.");
+    if (rec && S.products.some(function (product) {
+      return product.parentProductId === rec.id && (product.category !== p.category || product.subcategory !== (p.subcategory || ""));
+    })) fail("Update or reassign this product's variants before changing its category or subcategory.");
+    var options = Array.isArray(p.options) ? p.options : [];
+    if (options.length) {
+      var optionIds = {};
+      options = options.map(function (option, index) {
+        var id = String(option && option.id || "").trim();
+        var label = String(option && option.label || option && option.unit || "").trim();
+        var optionPrice = Number(option && option.price);
+        if (!id || optionIds[id] || !label || !(optionPrice > 0)) fail("Each package option needs a unique ID, a label and a selling price greater than zero.");
+        optionIds[id] = true;
+        return { id: id, label: label, unit: String(option.unit || label).trim(), price: optionPrice };
+      });
+    } else {
+      options = [{ id: "default", label: String(p.unit).trim(), unit: String(p.unit).trim(), price: price }];
+    }
+    var brand = null, brandName = String(p.newBrand || p.brand || "").trim();
+    if (p.brandId) {
+      brand = byId(S.brands, p.brandId);
+      if (!brand) fail("Choose a brand from the shared brand catalogue or add a new brand.");
+      brandName = brand.name;
+    } else if (brandName) {
+      brand = getOrCreateBrand(brandName);
+      brandName = brand.name;
+    }
     if (!rec) {
       var base = (p.name + "-" + p.unit).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40), id = base, n = 2;
       while (byId(S.products, id)) id = base + "-" + (n++);
-      rec = { id: id, image: "assets/images/" + id + ".jpg" }; S.products.push(rec);
+      rec = { id: id, image: "assets/images/" + id + ".jpg" };
     }
-    rec.name = p.name.trim(); rec.category = p.category; rec.unit = p.unit.trim(); rec.price = price; rec.stock = p.stock;
+    var familyRootId = parentProductId || rec.id;
+    if (brand) {
+      if (brand.active === false && rec.brandId !== brand.id) fail("Reactivate this brand before assigning it to a product.");
+      if (!Array.isArray(brand.productIds)) brand.productIds = [];
+      if (brand.productIds.indexOf(familyRootId) < 0) {
+        if (String(p.newBrand || "").trim()) brand.productIds.push(familyRootId);
+        else fail("Associate this brand with the product family in Brand Management first.");
+      }
+    }
+    if (!p.id) S.products.push(rec);
+    rec.name = p.name.trim(); rec.category = p.category; rec.subcategory = p.subcategory || ""; rec.needsSubcategoryReview = !!p.needsSubcategoryReview; rec.unit = p.unit.trim(); rec.price = price; rec.stock = p.stock;
+    rec.parentProductId = parentProductId;
+    rec.duplicateOf = duplicateOf;
+    rec.familyName = parentProductId ? "" : String(p.familyName || "").trim().slice(0, 100);
+    rec.brandId = brand ? brand.id : "";
+    rec.brand = brandName.slice(0, 80);
+    rec.variantName = String(p.variantName || "").trim().slice(0, 100);
+    rec.options = options;
+    if (p.image) rec.image = String(p.image);
     rec.emoji = String(p.emoji || "").trim() || (HB.getCategory(p.category) || {}).emoji || "🛒";
     rec.description = String(p.description || "").trim().slice(0, 200); rec.active = p.active !== false;
     return rec;

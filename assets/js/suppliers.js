@@ -39,14 +39,14 @@
       var mine = snap.supplierProducts.filter(function (sp) { return sp.supplierId === supplierId; });
       var rows = mine.map(function (sp) {
         var p = byId(snap.products, sp.productId);
-        return '<tr data-pid="' + sp.productId + '"><td>' + esc(p.name) + '<br><small class="muted">' + esc(p.unit) + " · selling " + fmt(p.price) + '</small></td><td><input type="number" class="c-cost" min="0" step="50" value="' + sp.cost + '" aria-label="Cost"></td><td><select class="c-av" aria-label="Availability">' +
+        return '<tr data-pid="' + sp.productId + '"><td>' + esc(p.name) + '<br><small class="muted">' + esc([p.brand, p.variantName, p.unit].filter(Boolean).join(" · ")) + " · selling " + fmt(p.price) + '</small></td><td><input type="number" class="c-cost" min="0" step="50" value="' + sp.cost + '" aria-label="Cost"></td><td><select class="c-av" aria-label="Availability">' +
           Object.keys(AVAIL).map(function (k) { return '<option value="' + k + '"' + (k === sp.availability ? " selected" : "") + ">" + AVAIL[k] + "</option>"; }).join("") + "</select></td><td" + (HB.daysAgo(sp.updatedAt) >= 3 ? ' class="stale"' : "") + ">" + ago(sp.updatedAt) +
           '</td><td><button type="button" class="btn btn-outline btn-sm" data-save>Save</button> <button type="button" class="btn btn-ghost btn-sm" data-remove>Remove</button></td></tr>';
       }).join("");
       var avail = snap.products.filter(function (p) { return !byId(mine, p.id, "productId"); });
       body.innerHTML = "<p><strong>" + esc(sup.name) + "</strong> " + HB.badge(sup.status) + '</p><p class="note">Costs are internal and never shown to customers. Costs older than 3 days are highlighted because prices may have changed.</p>' +
         A.table(["Product", "Unit cost (₦)", "Availability", "Last updated", ""], rows, "No products assigned yet.") +
-        '<h3>Add a product</h3><div class="filters"><div class="field"><label for="add-prod">Product</label><select id="add-prod">' + avail.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + " (" + esc(p.unit) + ")</option>"; }).join("") + '</select></div><div class="field"><label for="add-cost">Unit cost (₦)</label><input id="add-cost" type="number" min="0" step="50"></div><div class="field"><label>&nbsp;</label><button type="button" class="btn btn-primary" data-add' + (avail.length ? "" : " disabled") + ">Add</button></div></div>";
+        '<h3>Add a product</h3><div class="filters"><div class="field"><label for="add-prod">Product</label><select id="add-prod">' + avail.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + " (" + esc([p.brand, p.variantName, p.unit].filter(Boolean).join(" · ")) + ")</option>"; }).join("") + '</select></div><div class="field"><label for="add-cost">Unit cost (₦)</label><input id="add-cost" type="number" min="0" step="50"></div><div class="field"><label>&nbsp;</label><button type="button" class="btn btn-primary" data-add' + (avail.length ? "" : " disabled") + ">Add</button></div></div>";
     }
     draw();
     body.addEventListener("click", function (e) {
@@ -102,14 +102,14 @@
       window.HB_CATEGORIES.map(function (c) { return '<option value="' + c.id + '"' + (u.cat === c.id ? " selected" : "") + ">" + esc(c.name) + "</option>"; }).join("") + '</select></div></div><p class="note">Lowest cost is marked ★. Costs 3+ days old are highlighted: they may have changed. A supplier that is not Approved should be reviewed before use.</p><div id="cmp-table"></div></section>';
     function drawCompare() {
       var q = u.q.toLowerCase();
-      var rows2 = snap.products.filter(function (p) { return (!u.cat || p.category === u.cat) && (!q || (p.name + " " + p.unit).toLowerCase().indexOf(q) > -1); }).map(function (p) {
+      var rows2 = snap.products.filter(function (p) { return (!u.cat || p.category === u.cat) && (!q || (p.name + " " + p.unit + " " + (p.brand || "") + " " + (p.variantName || "")).toLowerCase().indexOf(q) > -1); }).map(function (p) {
         var sps = snap.supplierProducts.filter(function (sp) { return sp.productId === p.id; }), min = Math.min.apply(null, sps.map(function (x) { return x.cost; }));
         var cells = snap.suppliers.map(function (s) {
           var sp = byId(sps, s.id, "supplierId"); if (!sp) return '<td class="muted">-</td>';
           return "<td" + (HB.daysAgo(sp.updatedAt) >= 3 ? ' class="stale"' : "") + ">" + fmt(sp.cost) + (sp.cost === min && sps.length > 1 ? " ★" : "") + '<br><small class="muted">' + AVAIL[sp.availability] + " · " + ago(sp.updatedAt) + "</small></td>";
         }).join("");
         var opts = sps.map(function (sp) { var s = byId(snap.suppliers, sp.supplierId); return '<option value="' + s.id + '"' + (snap.preferred[p.id] === s.id ? " selected" : "") + (s.status === "Suspended" ? " disabled" : "") + ">" + esc(s.name) + "</option>"; }).join("");
-        return "<tr><td><strong>" + esc(p.name) + '</strong><br><small class="muted">' + esc(p.unit) + " · selling " + fmt(p.price) + "</small></td>" + cells + '<td><label class="sr-only" for="pf-' + p.id + '">Preferred supplier for ' + esc(p.name) + '</label><select id="pf-' + p.id + '" data-pref="' + p.id + '"><option value="">None</option>' + opts + "</select></td></tr>";
+        return "<tr><td><strong>" + esc(p.name) + '</strong><br><small class="muted">' + esc([p.brand, p.variantName, p.unit].filter(Boolean).join(" · ")) + " · selling " + fmt(p.price) + "</small></td>" + cells + '<td><label class="sr-only" for="pf-' + p.id + '">Preferred supplier for ' + esc(p.name) + '</label><select id="pf-' + p.id + '" data-pref="' + p.id + '"><option value="">None</option>' + opts + "</select></td></tr>";
       }).join("");
       root.querySelector("#cmp-table").innerHTML = A.table(["Product"].concat(snap.suppliers.map(function (s, i) { return heads.split("</th>")[i].replace("<th>", ""); }), ["Preferred"]), rows2, "No products match.");
     }
@@ -196,7 +196,7 @@
         }).join("");
         var prodHtml = products.map(function (sp) {
           var p = byId(snap.products, sp.productId);
-          return '<tr data-pid="' + sp.productId + '"><td>' + esc(p.name) + '<br><small class="muted">' + esc(p.unit) + '</small></td><td><input type="number" class="p-cost" min="0" step="50" value="' + sp.cost + '" aria-label="Unit cost"></td><td><select class="p-av" aria-label="Availability">' + Object.keys(AVAIL).map(function (k) { return '<option value="' + k + '"' + (k === sp.availability ? " selected" : "") + ">" + AVAIL[k] + "</option>"; }).join("") + "</select></td><td>" + ago(sp.updatedAt) + '</td><td><button type="button" class="btn btn-outline btn-sm" data-psave>Update</button></td></tr>';
+          return '<tr data-pid="' + sp.productId + '"><td>' + esc(p.name) + '<br><small class="muted">' + esc([p.brand, p.variantName, p.unit].filter(Boolean).join(" · ")) + '</small></td><td><input type="number" class="p-cost" min="0" step="50" value="' + sp.cost + '" aria-label="Unit cost"></td><td><select class="p-av" aria-label="Availability">' + Object.keys(AVAIL).map(function (k) { return '<option value="' + k + '"' + (k === sp.availability ? " selected" : "") + ">" + AVAIL[k] + "</option>"; }).join("") + "</select></td><td>" + ago(sp.updatedAt) + '</td><td><button type="button" class="btn btn-outline btn-sm" data-psave>Update</button></td></tr>';
         }).join("");
         root.innerHTML = '<div class="dash-head"><h1>Supplier area</h1></div><div class="alert alert-info">Supplier login is not yet enabled, so pick a supplier account below. Actions are saved in this browser only and <strong>do not message the supplier</strong>. Once login exists, each supplier will see only their own requests.</div>' +
           '<div class="field preview-as"><label for="view-as">Supplier account</label><select id="view-as">' + snap.suppliers.map(function (s) { return '<option value="' + s.id + '"' + (s.id === supplierId ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") + "</select></div>" +
